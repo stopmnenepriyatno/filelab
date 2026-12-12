@@ -25,8 +25,8 @@ type MixReport struct {
 }
 
 func Mix(sampleRate uint32, tracks []Track) (*WAV, *MixReport, error) {
-	if sampleRate == 0 {
-		return nil, nil, errors.New("sample rate must be positive")
+	if sampleRate == 0 || sampleRate > MaxSampleRate {
+		return nil, nil, errors.New("sample rate must be within 1..384000 Hz")
 	}
 	if len(tracks) < 2 || len(tracks) > 5 {
 		return nil, nil, errors.New("expected from 2 to 5 tracks")
@@ -38,11 +38,16 @@ func Mix(sampleRate uint32, tracks []Track) (*WAV, *MixReport, error) {
 		if track.Offset < 0 {
 			return nil, nil, fmt.Errorf("negative offset for track %q", track.Name)
 		}
-		if len(track.Samples) > int(^uint(0)>>1)-track.Offset {
-			return nil, nil, errors.New("result length overflow")
+		// Written as a subtraction: offset+frames would overflow even int64 for
+		// an offset close to math.MaxInt. Both bounds are far below the largest
+		// int, so maxLength stays allocatable.
+		if track.Offset >= MaxMixFrames ||
+			len(track.Samples) > MaxMixFrames-track.Offset {
+			return nil, nil, fmt.Errorf(
+				"track %q with offset %d and %d frames exceeds the limit of %d frames",
+				track.Name, track.Offset, len(track.Samples), MaxMixFrames)
 		}
-		end := track.Offset + len(track.Samples)
-		if end > maxLength {
+		if end := track.Offset + len(track.Samples); end > maxLength {
 			maxLength = end
 		}
 	}
@@ -63,7 +68,7 @@ func Mix(sampleRate uint32, tracks []Track) (*WAV, *MixReport, error) {
 
 		for i, sample := range track.Samples {
 			position := track.Offset + i
-			sums[position] += int64(sample)
+			sums[position] += int64(sample) // 5 * 32768 fits in int64 by far
 		}
 	}
 

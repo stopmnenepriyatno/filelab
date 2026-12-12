@@ -14,14 +14,26 @@ type WAV struct {
 }
 
 func ReadWAV(r io.Reader) (*WAV, error) {
-	data, err := io.ReadAll(r)
+	data, err := io.ReadAll(io.LimitReader(r, MaxWAVBytes+1))
 	if err != nil {
 		return nil, err
+	}
+	if len(data) > MaxWAVBytes {
+		return nil, fmt.Errorf("WAV is larger than %d bytes", MaxWAVBytes)
 	}
 
 	if len(data) < 12 || string(data[0:4]) != "RIFF" ||
 		string(data[8:12]) != "WAVE" {
 		return nil, errors.New("invalid WAV/RIFF header")
+	}
+
+	// RIFF size counts everything after the 8-byte tag. A size past the real
+	// end of the file is a truncated file (including the 0xFFFFFFFF placeholder
+	// some streaming writers leave behind).
+	riffSize := binary.LittleEndian.Uint32(data[4:8])
+	if riffSize < 4 || uint64(riffSize) > uint64(len(data)-8) {
+		return nil, fmt.Errorf(
+			"RIFF size %d does not match the %d byte file", riffSize, len(data))
 	}
 
 	var sampleRate uint32
@@ -33,17 +45,26 @@ func ReadWAV(r io.Reader) (*WAV, error) {
 
 	for pos := 12; pos+8 <= len(data); {
 		chunkID := string(data[pos : pos+4])
-		chunkSize := int(binary.LittleEndian.Uint32(data[pos+4 : pos+8]))
-		pos += 8
+		chunkSize := binary.LittleEndian.Uint32(data[pos+4 : pos+8])
+		body := pos + 8
 
-		if chunkSize < 0 || chunkSize > len(data)-pos {
-			return nil, errors.New("invalid WAV chunk size")
+		if uint64(chunkSize) > uint64(len(data)-body) {
+			return nil, fmt.Errorf(
+				"invalid %s chunk size %d", chunkID, chunkSize)
 		}
 
-		chunk := data[pos : pos+chunkSize]
+		chunk := data[body : body+int(chunkSize)]
+
+		pos = body + int(chunkSize)
+		if chunkSize%2 != 0 {
+			pos++ // chunks are word aligned, the pad byte is not part of the data
+		}
 
 		switch chunkID {
 		case "fmt ":
+			if foundFmt {
+				return nil, errors.New("duplicate fmt chunk")
+			}
 			if chunkSize < 16 {
 				return nil, errors.New("invalid WAV fmt chunk")
 			}
@@ -54,13 +75,11 @@ func ReadWAV(r io.Reader) (*WAV, error) {
 			foundFmt = true
 
 		case "data":
-			pcmData = append([]byte(nil), chunk...)
+			if foundData {
+				return nil, errors.New("duplicate data chunk")
+			}
+			pcmData = chunk
 			foundData = true
-		}
-
-		pos += chunkSize
-		if chunkSize%2 != 0 {
-			pos++
 		}
 	}
 
@@ -76,11 +95,18 @@ func ReadWAV(r io.Reader) (*WAV, error) {
 	if bitsPerSample != 16 {
 		return nil, errors.New("only 16-bit WAV is supported")
 	}
-	if sampleRate == 0 {
-		return nil, errors.New("invalid sample rate")
+	if sampleRate == 0 || sampleRate > MaxSampleRate {
+		return nil, fmt.Errorf(
+			"invalid sample rate %d Hz, the limit is %d Hz",
+			sampleRate, MaxSampleRate)
 	}
 	if len(pcmData)%2 != 0 {
 		return nil, errors.New("invalid PCM data length")
+	}
+	if frames := len(pcmData) / 2; frames > MaxMixFrames {
+		return nil, fmt.Errorf(
+			"WAV holds %d samples, the limit is %d",
+			frames, MaxMixFrames)
 	}
 
 	samples := make([]int16, len(pcmData)/2)
@@ -95,8 +121,14 @@ func ReadWAV(r io.Reader) (*WAV, error) {
 }
 
 func WriteWAV(w io.Writer, wav *WAV) error {
-	if wav == nil || wav.SampleRate == 0 {
+	if wav == nil || wav.SampleRate == 0 || wav.SampleRate > MaxSampleRate {
 		return errors.New("invalid WAV data")
+	}
+	// Keeps both size fields written below inside uint32.
+	if len(wav.Samples) > MaxMixFrames {
+		return fmt.Errorf(
+			"WAV holds %d samples, the limit is %d",
+			len(wav.Samples), MaxMixFrames)
 	}
 
 	var pcm bytes.Buffer

@@ -16,18 +16,40 @@ func ProcessFiles(paths []string, offsetsReader io.Reader) (*WAV, *MixReport, er
 
 	var offsets []int
 
-	decoder := json.NewDecoder(offsetsReader)
+	// The reader is user supplied, so it is capped; an array of 5 numbers is
+	// far shorter, and anything longer is refused instead of buffered.
+	decoder := json.NewDecoder(
+		io.LimitReader(offsetsReader, MaxOffsetsJSONBytes))
 	if err := decoder.Decode(&offsets); err != nil {
 		return nil, nil, fmt.Errorf("decode offsets: %w", err)
 	}
 
-	var extra interface{}
-	if err := decoder.Decode(&extra); err != io.EOF {
+	var extra json.RawMessage
+	if err := decoder.Decode(&extra); err != nil {
+		if !errors.Is(err, io.EOF) {
+			return nil, nil, fmt.Errorf("decode offsets: %w", err)
+		}
+	} else {
 		return nil, nil, errors.New("unexpected data after offsets JSON")
 	}
 
 	if len(offsets) != len(paths) {
 		return nil, nil, errors.New("number of offsets must match number of WAV files")
+	}
+
+	// Checked before reading any audio: an offset beyond the result limit would
+	// otherwise make us decode up to 5 files for nothing.
+	for i, offset := range offsets {
+		if offset < 0 {
+			return nil, nil, fmt.Errorf(
+				"offset for %s must not be negative, got %d",
+				filepath.Base(paths[i]), offset)
+		}
+		if offset >= MaxMixFrames {
+			return nil, nil, fmt.Errorf(
+				"offset for %s (%d) is above the %d frame limit",
+				filepath.Base(paths[i]), offset, MaxMixFrames)
+		}
 	}
 
 	tracks := make([]Track, 0, len(paths))
