@@ -1,6 +1,7 @@
 package audio
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,10 +17,20 @@ func ProcessFiles(paths []string, offsetsReader io.Reader) (*WAV, *MixReport, er
 
 	var offsets []int
 
-	// The reader is user supplied, so it is capped; an array of 5 numbers is
-	// far shorter, and anything longer is refused instead of buffered.
-	decoder := json.NewDecoder(
-		io.LimitReader(offsetsReader, MaxOffsetsJSONBytes))
+	// The reader is user supplied, so at most MaxOffsetsJSONBytes+1 bytes are
+	// taken from it; the extra byte tells "exactly at the limit" from "over the
+	// limit" without buffering an endless stream.
+	payload, err := io.ReadAll(
+		io.LimitReader(offsetsReader, MaxOffsetsJSONBytes+1))
+	if err != nil {
+		return nil, nil, fmt.Errorf("read offsets: %w", err)
+	}
+	if len(payload) > MaxOffsetsJSONBytes {
+		return nil, nil, fmt.Errorf(
+			"offsets JSON is larger than %d bytes", MaxOffsetsJSONBytes)
+	}
+
+	decoder := json.NewDecoder(bytes.NewReader(payload))
 	if err := decoder.Decode(&offsets); err != nil {
 		return nil, nil, fmt.Errorf("decode offsets: %w", err)
 	}

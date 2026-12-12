@@ -3,9 +3,11 @@ package audio
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -58,6 +60,48 @@ func TestProcessRejectsWrongOffsetsCount(t *testing.T) {
 		t.Fatal("expected error for wrong offsets count")
 	}
 }
+
+func TestProcessRejectsOversizedOffsetsJSON(t *testing.T) {
+	// Valid JSON, but whitespace pushes it past the byte limit.
+	offsets := strings.Repeat(" ", MaxOffsetsJSONBytes) + "[0, 1]"
+
+	_, _, err := ProcessFiles(fixtureWAVs(), strings.NewReader(offsets))
+	if err == nil {
+		t.Fatal("expected an error for offsets JSON above the byte limit")
+	}
+	if !strings.Contains(err.Error(), strconv.Itoa(MaxOffsetsJSONBytes)) {
+		t.Errorf("error = %v, want one naming the %d byte limit",
+			err, MaxOffsetsJSONBytes)
+	}
+}
+
+func TestProcessAcceptsOffsetsJSONJustUnderTheLimit(t *testing.T) {
+	offsets := strings.Repeat(" ", MaxOffsetsJSONBytes-32) + "[0, 1]"
+
+	result, _, err := ProcessFiles(fixtureWAVs(), strings.NewReader(offsets))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := []int16{100, -50, 150}
+	if !reflect.DeepEqual(result.Samples, want) {
+		t.Errorf("samples = %v, want %v", result.Samples, want)
+	}
+}
+
+func TestProcessRejectsUnreadableOffsetsReader(t *testing.T) {
+	_, _, err := ProcessFiles(fixtureWAVs(), errorReader{})
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+	if !strings.Contains(err.Error(), "read offsets") {
+		t.Errorf("error = %v, want one about reading the offsets", err)
+	}
+}
+
+type errorReader struct{}
+
+func (errorReader) Read([]byte) (int, error) { return 0, io.ErrUnexpectedEOF }
 
 func fixtureWAVs() []string {
 	dir := filepath.Join("..", "..", "tests", "fixtures", "11")

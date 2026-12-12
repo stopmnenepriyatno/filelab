@@ -26,7 +26,9 @@ type MixReport struct {
 
 func Mix(sampleRate uint32, tracks []Track) (*WAV, *MixReport, error) {
 	if sampleRate == 0 || sampleRate > MaxSampleRate {
-		return nil, nil, errors.New("sample rate must be within 1..384000 Hz")
+		return nil, nil, fmt.Errorf(
+			"sample rate %d Hz is outside the supported range 1..%d Hz",
+			sampleRate, MaxSampleRate)
 	}
 	if len(tracks) < 2 || len(tracks) > 5 {
 		return nil, nil, errors.New("expected from 2 to 5 tracks")

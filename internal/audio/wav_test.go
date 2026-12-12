@@ -109,12 +109,6 @@ func TestReadWAVSkipsOddSizedChunks(t *testing.T) {
 }
 
 func TestReadWAVRejectsDamagedFiles(t *testing.T) {
-	truncatedChunkSize := func() []byte {
-		body := "WAVE" + wavChunk("fmt ", fmtBody(8000, 1, 16, 1)) +
-			"data" + le32(1000) + "\x64\x00" // claims 1000 bytes, 2 are present
-		return []byte("RIFF" + le32(uint32(len(body))) + body)
-	}
-
 	badRIFFSize := func(size uint32) []byte {
 		file := validWAV()
 		binary.LittleEndian.PutUint32(file[4:8], size)
@@ -138,7 +132,7 @@ func TestReadWAVRejectsDamagedFiles(t *testing.T) {
 		{"odd PCM length", wavFile(
 			wavChunk("fmt ", fmtBody(8000, 1, 16, 1)),
 			wavChunk("data", "\x64\x00\x9c"))},
-		{"data chunk size past EOF", truncatedChunkSize()},
+		{"data chunk size past EOF", lyingDataChunk()},
 		{"RIFF size past EOF", badRIFFSize(uint32(len(validWAV()) + 100))},
 		{"RIFF size placeholder", badRIFFSize(0xFFFFFFFF)},
 		{"RIFF size zero", badRIFFSize(0)},
@@ -166,6 +160,8 @@ func TestReadWAVRejectsDamagedFiles(t *testing.T) {
 			wavChunk("data", "\x64\x00"),
 			wavChunk("data", "\x64\x00"))},
 		{"trailing garbage", append(validWAV(), []byte("garbage!")...)},
+		{"trailing pad byte", append(validWAV(), 0)},
+		{"trailing sector padding", append(validWAV(), make([]byte, 454)...)},
 	}
 
 	for _, test := range tests {
@@ -174,6 +170,63 @@ func TestReadWAVRejectsDamagedFiles(t *testing.T) {
 				t.Fatal("expected an error")
 			}
 		})
+	}
+}
+
+// The RIFF chunk is the file: a chunk that reaches past its end, and bytes
+// appended after it, are damaged input rather than something to skip over.
+func TestReadWAVRejectsDataOutsideTheRIFFChunk(t *testing.T) {
+	_, err := ReadWAV(bytes.NewReader(lyingDataChunk()))
+	if err == nil {
+		t.Fatal("expected an error for a chunk crossing the RIFF end")
+	}
+	if !strings.Contains(err.Error(), "RIFF") {
+		t.Errorf("error = %v, want one about the RIFF chunk", err)
+	}
+
+	// 454 bytes after the RIFF chunk, e.g. sector padding or an appended tag.
+	withTrailer := append(validWAV(), make([]byte, 454)...)
+	if _, err := ReadWAV(bytes.NewReader(withTrailer)); err == nil {
+		t.Fatal("expected an error for bytes after the RIFF chunk")
+	}
+}
+
+// Bytes between the last chunk and the end of the RIFF chunk cannot be parsed
+// as a chunk header, so they must not be skipped over as if they were padding.
+func TestReadWAVRejectsBytesAfterTheLastChunk(t *testing.T) {
+	if _, err := ReadWAV(bytes.NewReader(wavWithTail(0))); err != nil {
+		t.Fatalf("file without a tail: %v", err)
+	}
+
+	for n := 1; n <= 7; n++ {
+		_, err := ReadWAV(bytes.NewReader(wavWithTail(n)))
+		if err == nil {
+			t.Errorf("%d bytes after the last chunk: accepted, want an error", n)
+			continue
+		}
+		if !strings.Contains(err.Error(), "follow the last chunk") {
+			t.Errorf("%d bytes after the last chunk: error = %v", n, err)
+		}
+	}
+}
+
+func TestReadWAVPadByteAfterOddSizedChunk(t *testing.T) {
+	head := "WAVE" + wavChunk("fmt ", fmtBody(8000, 1, 16, 1)) +
+		wavChunk("data", pcmBody())
+	tail := "TAIL" + le32(1) + "x" // odd sized chunk at the very end
+
+	padded := []byte("RIFF" + le32(uint32(len(head+tail+"\x00"))) + head + tail + "\x00")
+	if _, err := ReadWAV(bytes.NewReader(padded)); err != nil {
+		t.Errorf("odd sized chunk with a pad byte: %v", err)
+	}
+
+	unpadded := []byte("RIFF" + le32(uint32(len(head+tail))) + head + tail)
+	_, err := ReadWAV(bytes.NewReader(unpadded))
+	if err == nil {
+		t.Fatal("expected an error when the pad byte is missing")
+	}
+	if !strings.Contains(err.Error(), "pad byte") {
+		t.Errorf("error = %v, want one about the missing pad byte", err)
 	}
 }
 
@@ -192,6 +245,21 @@ func silenceWAV(dataBytes int) []byte {
 	body := "WAVE" + wavChunk("fmt ", fmtBody(8000, 1, 16, 1)) +
 		"data" + le32(uint32(dataBytes))
 	return []byte("RIFF" + le32(uint32(len(body)+dataBytes)) + body)
+}
+
+// The data chunk claims 1000 bytes while the RIFF chunk ends after 2.
+func lyingDataChunk() []byte {
+	body := "WAVE" + wavChunk("fmt ", fmtBody(8000, 1, 16, 1)) +
+		"data" + le32(1000) + "\x64\x00"
+	return []byte("RIFF" + le32(uint32(len(body))) + body)
+}
+
+// wavWithTail builds a WAV whose RIFF size does cover n bytes that no chunk
+// claims, i.e. the leftover sits inside the declared RIFF chunk.
+func wavWithTail(n int) []byte {
+	body := "WAVE" + wavChunk("fmt ", fmtBody(8000, 1, 16, 1)) +
+		wavChunk("data", pcmBody()) + "1234567"[:n]
+	return []byte("RIFF" + le32(uint32(len(body))) + body)
 }
 
 func TestReadWAVRejectsOversizedFile(t *testing.T) {
