@@ -124,12 +124,19 @@ function renderJobs(jobs) {
   }
 }
 
-function cell(node, className) {
+// cell builds one table cell; the content may be a node (badge, code)
+// or a plain string (formatted time) — appendChild only accepts nodes,
+// so strings become textContent instead of a thrown TypeError.
+function cell(content, className) {
   const td = document.createElement("td");
   if (className) {
     td.className = className;
   }
-  td.appendChild(node);
+  if (content instanceof Node) {
+    td.appendChild(content);
+  } else {
+    td.textContent = String(content);
+  }
   return td;
 }
 

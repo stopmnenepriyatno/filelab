@@ -189,6 +189,9 @@ func writeError(w http.ResponseWriter, code int, message string) {
 // writeJSON renders v; an encoding failure can no longer change the status
 // code, so the partial body is simply abandoned.
 func writeJSON(w http.ResponseWriter, code int, v any) {
+	// Statuses are polled every couple of seconds; a cached snapshot would
+	// show a job as queued long after the worker moved on.
+	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(code)
 	if err := json.NewEncoder(w).Encode(v); err != nil {
