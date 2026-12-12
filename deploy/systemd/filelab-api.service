@@ -1,0 +1,74 @@
+# FileLab: HTTP API (страница, загрузка, статусы, скачивание результатов).
+#
+# Куда кладётся при установке: /etc/systemd/system/filelab-api.service
+# Проверка без запуска: systemd-analyze verify filelab-api.service
+#
+# unit существует отдельно от filelab-worker.service и ничему не
+# подключён (ни After=, ни BindsTo=): остановка API не останавливает
+# worker и наоборот. Работающие задания принадлежат worker, поэтому
+# рестарт API задание не прерывает — это поведение приложения, а не
+# systemd.
+#
+# Приложение корректно завершается по SIGTERM (graceful HTTP-shutdown с
+# тайм-аутом 10 с), поэтому достаточно стандартного StopSignal=SIGTERM;
+# TimeoutStopSec даёт этому запас.
+
+[Unit]
+Description=FileLab HTTP API (uploads, statuses, results, embedded page)
+Documentation=https://caddyserver.com/docs/
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+
+# Непривилегированный пользователь; создаётся при установке (см.
+# deploy/README.md, раздел «Пользователь и каталоги»).
+User=filelab
+Group=filelab
+
+# Пути и адрес — из одного общего с worker файла (см. deploy/filelab.env.example).
+EnvironmentFile=/etc/filelab/filelab.env
+WorkingDirectory=/var/lib/filelab
+
+# Каталог /var/lib/filelab создаётся systemd при первом старте с владельцем
+# filelab и режимом 0750 (владелец и группа — полный доступ, остальные —
+# ничего). Оба сервиса работают под одним пользователем filelab и делят
+# SQLite-базу, uploads и каталог результатов — при 0750 обоим хватает.
+StateDirectory=filelab
+StateDirectoryMode=0750
+
+ExecStart=${FILELAB_BIN_DIR}/filelab-api \
+    -db ${FILELAB_DB} \
+    -upload-dir ${FILELAB_UPLOAD_DIR} \
+    -addr ${FILELAB_API_ADDR}
+
+# Приложение слушает SIGINT/SIGTERM и дорабатывает входящие запросы.
+KillSignal=SIGTERM
+TimeoutStopSec=30
+
+# Перезапуск при падении; чистая остановка systemctl stop по SIGTERM
+# рестарт не провоцирует (у systemd Restart=on-failure тоже есть, но
+# service сам по себе не «падает» — always надёжнее при панике Go).
+Restart=always
+RestartSec=3
+
+# Файлы заданий (загрузки, WAL) не должны доставаться посторонним.
+UMask=0027
+
+# Базовая изоляция (sysfs/сети не трогаем; ProtectSystem=full оставляет
+# /var/lib из StateDirectory записываемым).
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+
+# stdout/stderr юнита — в journald: journalctl -u filelab-api
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=filelab-api
+
+[Install]
+WantedBy=multi-user.target

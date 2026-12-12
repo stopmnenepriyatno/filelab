@@ -1,0 +1,65 @@
+# FileLab: worker — независимый обработчик очереди заданий.
+#
+# Куда кладётся при установке: /etc/systemd/system/filelab-worker.service
+# Проверка без запуска: systemd-analyze verify filelab-worker.service
+#
+# unit полностью автономен: не зависит от filelab-api (задания лежат в
+# SQLite, а не в памяти API) и не зависит от сети (база локальная).
+# Остановка worker не мешает API принимать загрузки — новые задания просто
+# дожидаются в состоянии queued.
+#
+# Корректное завершение: по SIGTERM worker даёт дочерним процессам
+# доработать/умереть (до ~15 с) и успевает записать исход прерванного
+# задания в БД; TimeoutStopSec подобран с запасом. Если процесс всё же
+# убит наповал (kill -9), незакрытое задание подбирается по истекающей
+# аренде и помечается interrupted — данные не теряются.
+
+[Unit]
+Description=FileLab job worker (queue drainer, one child process per job)
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+
+User=filelab
+Group=filelab
+
+# Тот же файл окружения, что у API: общая база и общий каталог данных —
+# обязательное условие архитектуры (два процесса, одна SQLite).
+EnvironmentFile=/etc/filelab/filelab.env
+WorkingDirectory=/var/lib/filelab
+StateDirectory=filelab
+# Режим каталога данных: 0750 — полный доступ только у пользователя и
+# группы filelab (оба сервиса работают под ним: общая база, общие uploads
+# и results), посторонние в каталог не допускаются.
+StateDirectoryMode=0750
+
+ExecStart=${FILELAB_BIN_DIR}/filelab-worker \
+    -db ${FILELAB_DB} \
+    -data-dir ${FILELAB_DATA_DIR} \
+    -max-parallel ${FILELAB_MAX_PARALLEL}
+
+KillSignal=SIGTERM
+# grace worker'а: ~15 с на дочерние процессы + ~10 с на финализацию в БД,
+# берём двойной запас; сверх этого зависшего убивает SIGKILL, а задание
+# разберёт аренда.
+TimeoutStopSec=60
+
+Restart=always
+RestartSec=5
+
+UMask=0027
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+
+# journalctl -u filelab-worker; worker пишет в stderr каждое взятие,
+# исход и восстановление заданий после рестарта.
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=filelab-worker
+
+[Install]
+WantedBy=multi-user.target

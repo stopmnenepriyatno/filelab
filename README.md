@@ -22,5 +22,12 @@
 - internal/jobs — управление заданиями
 - internal/storage — хранение данных
 - internal/httpapi — HTTP-маршруты
+- internal/web — веб-интерфейс
 - migrations — миграции базы данных
 - tests — тесты
+- deploy — примеры systemd-юнитов, Caddyfile и окружения
+
+## Развёртывание
+
+См. `deploy/README.md` (Caddy + systemd, непривилегированный
+пользователь, `/var/lib/filelab`).
