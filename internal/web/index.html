@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FileLab — сведение дорожек со смещением (тема 11)</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>FileLab</h1>
+  <p class="subtitle">Сведение звуковых дорожек со смещением — тема 11</p>
+</header>
+
+<main>
+  <section class="card" id="upload-card">
+    <h2>Новая задача</h2>
+    <form id="upload-form">
+      <label for="wavs">WAV-файлы (2–5, PCM16 mono, все с одной частотой)
+        <input type="file" id="wavs" name="wavs"
+               accept=".wav,audio/wav" multiple required>
+      </label>
+      <p class="hint">
+        Порядок WAV-файлов задаёт порядок дорожек: файл №N соответствует
+        смещению №N в JSON. Ограничения: 10 МиБ на файл, 50 МиБ на задачу.
+      </p>
+      <label for="offsets">offsets.json — массив целых неотрицательных
+        смещений в отсчётах
+        <input type="file" id="offsets" name="offsets"
+               accept=".json,application/json" required>
+      </label>
+      <div class="actions">
+        <button type="submit" id="submit-btn">Отправить задачу</button>
+      </div>
+      <p id="form-message" class="message" hidden></p>
+    </form>
+  </section>
+
+  <section class="card">
+    <div class="section-head">
+      <h2>Задачи</h2>
+      <span class="hint">список обновляется каждые 2 секунды</span>
+    </div>
+    <div class="table-wrap">
+      <table id="jobs-table" hidden>
+        <thead>
+        <tr>
+          <th>ID</th>
+          <th>Состояние</th>
+          <th class="hide-small">Создана</th>
+          <th class="hide-small">Завершена</th>
+          <th></th>
+        </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <p id="empty-note" class="hint" hidden>Задач пока нет.</p>
+  </section>
+
+  <section class="card" id="detail-card" hidden>
+    <div class="section-head">
+      <h2>Задача <code id="detail-id"></code></h2>
+      <button id="detail-close" class="linklike" type="button">закрыть</button>
+    </div>
+    <dl id="detail-fields"></dl>
+    <div id="detail-error" class="message error" hidden></div>
+    <div id="detail-links"></div>
+  </section>
+</main>
+
+<script src="app.js"></script>
+</body>
+</html>

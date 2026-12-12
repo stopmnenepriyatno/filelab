@@ -170,6 +170,66 @@ func (s *Store) CreateJob(ctx context.Context, kind, paramsJSON string, inputs [
 
 // GetJob loads one job with its inputs, or ErrNotFound.
 func (s *Store) GetJob(ctx context.Context, id string) (*Job, error) {
+	j, err := scanJobRow(s.queryRowOnce(ctx,
+		`SELECT `+jobColumns+`
+		 FROM jobs WHERE id = ?`, id))
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return nil, fmt.Errorf("storage: job %q: %w", id, ErrNotFound)
+	case err != nil:
+		return nil, fmt.Errorf("storage: get job: %w", err)
+	}
+
+	inputs, err := s.listInputs(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	j.Inputs = inputs
+	return j, nil
+}
+
+// ListJobs returns jobs newest first without their inputs (the list view
+// needs the job state, the detail view uses GetJob). limit is passed
+// straight to SQLite and must be positive; the HTTP layer caps it.
+func (s *Store) ListJobs(ctx context.Context, limit int) ([]*Job, error) {
+	if limit < 1 {
+		return nil, fmt.Errorf("storage: list limit must be >= 1, got %d", limit)
+	}
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT `+jobColumns+`
+		 FROM jobs ORDER BY created_at DESC, id DESC LIMIT ?`, limit)
+	if err != nil {
+		return nil, fmt.Errorf("storage: list jobs: %w", err)
+	}
+	defer rows.Close()
+
+	var jobs []*Job
+	for rows.Next() {
+		j, err := scanJobRow(rows)
+		if err != nil {
+			return nil, fmt.Errorf("storage: scan job row: %w", err)
+		}
+		jobs = append(jobs, j)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("storage: list jobs iterate: %w", err)
+	}
+	return jobs, nil
+}
+
+// rowScanner is satisfied by *sql.Row and *sql.Rows: one scan routine for
+// the single and the list read keeps both column sets identical.
+type rowScanner interface {
+	Scan(dest ...any) error
+}
+
+const jobColumns = `id, kind, state, params_json, created_at, started_at, finished_at,
+	        worker_id, lease_expires_at, error_code, error_message,
+	        result_wav_path, result_report_path, result_size_bytes`
+
+// scanJobRow reads one jobs row; sql.ErrNoRows passes through untouched so
+// the caller can still tell "absent" from "unreadable".
+func scanJobRow(row rowScanner) (*Job, error) {
 	var j Job
 	var (
 		startedAt, finishedAt sql.NullString
@@ -178,20 +238,12 @@ func (s *Store) GetJob(ctx context.Context, id string) (*Job, error) {
 		wavPath, reportPath   sql.NullString
 		sizeBytes             sql.NullInt64
 	)
-	err := s.queryRowOnce(ctx,
-		`SELECT id, kind, state, params_json, created_at, started_at, finished_at,
-		        worker_id, lease_expires_at, error_code, error_message,
-		        result_wav_path, result_report_path, result_size_bytes
-		 FROM jobs WHERE id = ?`, id).
-		Scan(&j.ID, &j.Kind, &j.State, &j.ParamsJSON, &j.CreatedAt,
-			&startedAt, &finishedAt, &workerID, &lease,
-			&errCode, &errMsg,
-			&wavPath, &reportPath, &sizeBytes)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		return nil, fmt.Errorf("storage: job %q: %w", id, ErrNotFound)
-	case err != nil:
-		return nil, fmt.Errorf("storage: get job: %w", err)
+	err := row.Scan(&j.ID, &j.Kind, &j.State, &j.ParamsJSON, &j.CreatedAt,
+		&startedAt, &finishedAt, &workerID, &lease,
+		&errCode, &errMsg,
+		&wavPath, &reportPath, &sizeBytes)
+	if err != nil {
+		return nil, err
 	}
 	j.StartedAt = startedAt.String
 	j.FinishedAt = finishedAt.String
@@ -206,12 +258,6 @@ func (s *Store) GetJob(ctx context.Context, id string) (*Job, error) {
 			SizeBytes:  sizeBytes.Int64,
 		}
 	}
-
-	inputs, err := s.listInputs(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	j.Inputs = inputs
 	return &j, nil
 }
 

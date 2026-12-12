@@ -36,6 +36,14 @@ const (
 	ChildReportName = "child-report.txt"
 )
 
+// IsResultName reports whether name is one of the two files a user may
+// download for a succeeded job. The HTTP layer accepts only these names,
+// so a user string never becomes a path; the served path itself always
+// comes from the database, written by the worker.
+func IsResultName(name string) bool {
+	return name == ResultWAVName || name == ResultReportName
+}
+
 // RunMix performs the topic-11 processing for a claimed job and
 // materialises the results in dataDir atomically: every file is written to
 // a temporary name, synced, and only then renamed into place. A reader (or

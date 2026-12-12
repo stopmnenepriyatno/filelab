@@ -21,10 +21,17 @@ import (
 // killing the leader (the exec'ed sleep) provably leaves the background
 // sleep alive unless the whole process group is signalled.
 func TestRunnerKillsWholeProcessGroupOnTimeout(t *testing.T) {
+	// The pid file must live outside the job data directory: a recorded
+	// failure removes that directory, and the test still needs the pid
+	// after the job is closed. The child inherits the test process env
+	// (the runner never sets cmd.Env), so an env var names the target.
+	pidFile := filepath.Join(t.TempDir(), "sleep.pid")
+	t.Setenv("FILELAB_TEST_SLEEP_PID", pidFile)
+
 	handler := writeHandler(t, `
 mkdir -p "$dir"
 sleep 20 &
-echo $! > "$dir/sleep.pid"
+echo $! > "$FILELAB_TEST_SLEEP_PID"
 exec sleep 30
 `)
 	// The timeout is generous (1.5 s) so slow process startup on a loaded
@@ -42,8 +49,7 @@ exec sleep 30
 		t.Fatalf("job = %s/%s, want failed/%s", got.State, got.ErrorCode, CodeTimeout)
 	}
 
-	pidPath := filepath.Join(h.dataDir, job.ID, "sleep.pid")
-	pid := readPid(t, pidPath)
+	pid := readPid(t, pidFile)
 
 	// The leader (foreground sleep) is gone, the job is closed; the
 	// background sleep must follow within its own death window. Without a

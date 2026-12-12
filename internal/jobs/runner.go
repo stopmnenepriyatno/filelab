@@ -277,7 +277,7 @@ func (r *Runner) runJob(ctx context.Context, job *storage.Job) {
 	// for the grandchild's full lifetime.
 	stderrFile, fileErr := os.CreateTemp("", "filelab-child-stderr-")
 	if fileErr != nil {
-		r.fail(job, CodeSpawnFailed, fmt.Sprintf("create stderr capture: %v", fileErr))
+		r.fail(job, dataDir, CodeSpawnFailed, fmt.Sprintf("create stderr capture: %v", fileErr))
 		return
 	}
 	defer func() {
@@ -317,7 +317,7 @@ func (r *Runner) runJob(ctx context.Context, job *storage.Job) {
 	defer func() { close(stopRenew) }()
 
 	if err := cmd.Start(); err != nil {
-		r.fail(job, CodeSpawnFailed, fmt.Sprintf("start handler: %v", err))
+		r.fail(job, dataDir, CodeSpawnFailed, fmt.Sprintf("start handler: %v", err))
 		return
 	}
 
@@ -342,16 +342,13 @@ func (r *Runner) runJob(ctx context.Context, job *storage.Job) {
 	case err = <-waitErr:
 	case <-leaseLost:
 		<-waitErr
-		r.fail(job, CodeLostLease, "lease expired while the job ran; another worker may have taken the job over")
+		r.fail(job, dataDir, CodeLostLease, "lease expired while the job ran; another worker may have taken the job over")
 		return
 	case <-ctx.Done():
 		// Shutdown: the context cancels the child; collect it so no zombie
 		// is left, then record the interruption.
 		<-waitErr
-		r.finalizeDetached(job, storage.StateFailed, nil, &storage.Failure{
-			Code:    storage.CodeInterrupted,
-			Message: "worker shut down while the job was running",
-		})
+		r.fail(job, dataDir, CodeInterrupted, "worker shut down while the job was running")
 		return
 	}
 
@@ -376,7 +373,7 @@ func (r *Runner) runJob(ctx context.Context, job *storage.Job) {
 		code = CodeTimeout
 		message = fmt.Sprintf("job exceeded the %s timeout: %s", r.cfg.JobTimeout, message)
 	}
-	r.fail(job, code, message)
+	r.fail(job, dataDir, code, message)
 }
 
 // succeed verifies the child's renamed results and commits the job. The
@@ -388,11 +385,11 @@ func (r *Runner) succeed(job *storage.Job, dataDir string) {
 
 	info, err := os.Stat(wavPath)
 	if err != nil {
-		r.fail(job, CodeMissingResult, fmt.Sprintf("handler exited cleanly but %s is missing: %v", ResultWAVName, err))
+		r.fail(job, dataDir, CodeMissingResult, fmt.Sprintf("handler exited cleanly but %s is missing: %v", ResultWAVName, err))
 		return
 	}
 	if _, err := os.Stat(reportPath); err != nil {
-		r.fail(job, CodeMissingResult, fmt.Sprintf("handler exited cleanly but %s is missing: %v", ResultReportName, err))
+		r.fail(job, dataDir, CodeMissingResult, fmt.Sprintf("handler exited cleanly but %s is missing: %v", ResultReportName, err))
 		return
 	}
 
@@ -414,7 +411,11 @@ func (r *Runner) succeed(job *storage.Job, dataDir string) {
 }
 
 // fail records a failed transition and logs when recovery beat us to it.
-func (r *Runner) fail(job *storage.Job, code, message string) {
+// A recorded failure is terminal, so the job's data directory (partial
+// temp files, child report) is removed right after the transition; only
+// after done, because otherwise recovery may have handed the job to a
+// worker that is already writing into that same directory.
+func (r *Runner) fail(job *storage.Job, dataDir, code, message string) {
 	done, err := r.finalizeDetached(job, storage.StateFailed, nil, &storage.Failure{
 		Code:    code,
 		Message: message,
@@ -427,6 +428,7 @@ func (r *Runner) fail(job *storage.Job, code, message string) {
 		r.cfg.Log.Printf("job %s: failure %q ignored, job already closed", job.ID, code)
 		return
 	}
+	_ = os.RemoveAll(dataDir)
 	r.cfg.Log.Printf("job %s failed (%s): %s", job.ID, code, message)
 }
 
