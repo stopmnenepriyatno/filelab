@@ -1,0 +1,12 @@
+{
+  "code": "11",
+  "variant": 11,
+  "params": {},
+  "files": [
+    "../../fixtures/11/a.wav",
+    "../../fixtures/11/b.wav",
+    "../../fixtures/11/offsets.json"
+  ],
+  "negativeFiles": [],
+  "additionalFiles": []
+}
