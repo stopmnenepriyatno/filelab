@@ -44,8 +44,9 @@ func TestOpenCreatesSchemaIsIdempotentAndKeepsData(t *testing.T) {
 		t.Fatalf("Close: %v", err)
 	}
 
-	// Reopening must neither re-run migration 0001 (duplicate tables would
-	// fail) nor lose the row, and it must not change any job state.
+	// Повторное открытие не должно ни заново выполнить миграцию 0001
+	// (иначе дублирование таблиц убило бы его), ни потерять строку, ни
+	// изменить состояния задач.
 	store, err = Open(path)
 	if err != nil {
 		t.Fatalf("second Open: %v", err)
@@ -131,7 +132,7 @@ func TestTimestampsAreUTCAndOrdered(t *testing.T) {
 	}
 }
 
-// sampleInputs builds a valid topic-11 input set.
+// sampleInputs строит валидный набор входов задачи темы 11.
 func sampleInputs(t *testing.T) []Input {
 	t.Helper()
 	return []Input{
@@ -141,11 +142,11 @@ func sampleInputs(t *testing.T) []Input {
 	}
 }
 
-// KindForTest is the job kind used by storage tests (jobs.Kind is not
-// importable here: the jobs package imports this one).
+// KindForTest — род задач, который используют тесты storage (jobs.Kind
+// отсюда не импортируется: пакет jobs импортирует этот).
 const KindForTest = "audio_mix"
 
-// execer runs raw statements against the store for test setup.
+// execer выполняет прямые запросы к хранилищу для подготовки теста.
 func execSQL(t *testing.T, store *Store, query string, args ...any) {
 	t.Helper()
 	if _, err := store.db.ExecContext(context.Background(), query, args...); err != nil {

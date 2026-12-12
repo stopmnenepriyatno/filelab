@@ -9,9 +9,10 @@ import (
 	"time"
 )
 
-// TestClaimIsFIFOAcrossReopens checks creation order, including that a job
-// created earlier but queued later (after a cancel-style insert) still
-// sorts by created_at: the queue order is the time the user submitted.
+// TestClaimIsFIFOAcrossReopens проверяет порядок создания, включая то,
+// что задача, созданная раньше, но поставленная в очередь позже (после
+// вставки «как после отмены»), всё равно сортируется по created_at: порядок
+// очереди задаёт время отправки пользователем.
 func TestClaimIsFIFO(t *testing.T) {
 	store := openStore(t)
 	ctx := context.Background()
@@ -23,7 +24,7 @@ func TestClaimIsFIFO(t *testing.T) {
 			t.Fatalf("CreateJob %d: %v", i, err)
 		}
 		ids = append(ids, job.ID)
-		// Keep created_at strictly ordered even on coarse clocks.
+		// Держим created_at строго упорядоченным даже на грубых часах.
 		time.Sleep(2 * time.Millisecond)
 	}
 
@@ -38,9 +39,10 @@ func TestClaimIsFIFO(t *testing.T) {
 	}
 }
 
-// TestClaimIsAtomicUnderGoroutines runs MaxParallel-style concurrency: many
-// claiming goroutines, one store, fewer jobs than goroutines. Every job is
-// claimed exactly once and the losers get nil, not an error.
+// TestClaimIsAtomicUnderGoroutines даёт конкурентность в стиле
+// MaxParallel: много горутин-захватчиков, одно хранилище, задач меньше, чем
+// горутин. Каждая задача захвачена ровно один раз, а проигравшие получают
+// nil, а не ошибку.
 func TestClaimIsAtomicUnderGoroutines(t *testing.T) {
 	store := openStore(t)
 	ctx := context.Background()
@@ -70,8 +72,8 @@ func TestClaimIsAtomicUnderGoroutines(t *testing.T) {
 		go func(worker string) {
 			defer wg.Done()
 			<-start
-			// Each goroutine keeps trying until it either gets a job or
-			// the queue is provably empty for it.
+			// Каждая горутина пробует, пока либо не получит задачу, либо
+			// очередь для неё доказанно пуста.
 			for {
 				job, err := store.ClaimJob(ctx, worker, time.Hour)
 				if err != nil {
@@ -123,11 +125,12 @@ func TestClaimIsAtomicUnderGoroutines(t *testing.T) {
 	}
 }
 
-// TestClaimIsAtomicAcrossProcesses is the real thing behind the race above:
-// two independent store handles, i.e. two SQLite connections with their own
-// transactions — exactly what the API process and two worker processes are.
-// WAL plus BEGIN IMMEDIATE plus busy_timeout must serialise them without
-// either claiming the same job or seeing a spurious lock error.
+// TestClaimIsAtomicAcrossProcesses — настоящая проверка описанной выше
+// гонки: два независимых соединения хранилища, то есть два соединения SQLite со
+// своими транзакциями — точь-в-точь как процесс API и два процесса worker.
+// WAL плюс BEGIN IMMEDIATE плюс busy_timeout обязаны сериализовать их так,
+// чтобы никто не захватил ту же задачу и никто не увидел ложную ошибку
+// блокировки.
 func TestClaimIsAtomicAcrossProcesses(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "shared.db")
 
@@ -153,7 +156,7 @@ func TestClaimIsAtomicAcrossProcesses(t *testing.T) {
 
 	var wg sync.WaitGroup
 	var mu sync.Mutex
-	seen := make(map[string]string) // job id -> worker that claimed it
+	seen := make(map[string]string) // id задачи -> захвативший её worker
 	var errs []error
 
 	claimUntilEmpty := func(store *Store, worker string) {
@@ -199,10 +202,11 @@ func TestClaimIsAtomicAcrossProcesses(t *testing.T) {
 	}
 }
 
-// TestExpiredLeaseRaceWithRenew models the interesting overlap: worker A
-// claims, its lease lapses, recovery interrupts the job, and only then does
-// A's renewal attempt land — it must report "not yours" instead of silently
-// extending a job that recovery already closed.
+// TestExpiredLeaseRaceWithRenew моделирует интересное пересечение: worker
+// A захватывает задачу, его аренда истекает, восстановление прерывает
+// задачу, и только потом прилетает продление от A — оно обязано
+// сообщить «не твоя», а не молча продлить задачу, которую восстановление
+// уже закрыло.
 func TestRenewAfterRecoveryReportsLostOwnership(t *testing.T) {
 	store := openStore(t)
 	ctx := context.Background()

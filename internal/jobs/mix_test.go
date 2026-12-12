@@ -12,7 +12,8 @@ import (
 	"filelab/internal/storage"
 )
 
-// fixturesDir resolves tests/fixtures/11 relative to this package directory.
+// fixturesDir разрешает tests/fixtures/11 относительно каталога этого
+// пакета.
 func fixturesDir(t *testing.T) string {
 	t.Helper()
 	dir, err := filepath.Abs(filepath.Join("..", "..", "tests", "fixtures", "11"))
@@ -25,7 +26,7 @@ func fixturesDir(t *testing.T) string {
 	return dir
 }
 
-// expectedFacts mirrors the semantic facts of tests/cases/11/expected.json.
+// expectedFacts повторяет смысловые факты tests/cases/11/expected.json.
 type expectedFacts struct {
 	Samples       []int16 `json:"samples"`
 	Frames        int     `json:"frames"`
@@ -55,7 +56,7 @@ func loadExpectedFacts(t *testing.T) expectedFacts {
 	return doc.Facts
 }
 
-// topic11Job is the topic-11 control job over the repository fixtures.
+// topic11Job — контрольная задача темы 11 на фикстурах репозитория.
 func topic11Job(t *testing.T) *storage.Job {
 	t.Helper()
 	fixtures := fixturesDir(t)
@@ -83,7 +84,7 @@ func TestRunMixTopic11ProducesWAVAndReport(t *testing.T) {
 		t.Fatalf("unexpected result paths: %+v", result)
 	}
 
-	// Exactly the two results are left: no temporary files, no extras.
+	// Остаются ровно два результата: без временных файлов и без лишнего.
 	entries, err := os.ReadDir(dataDir)
 	if err != nil {
 		t.Fatalf("read %s: %v", dataDir, err)
@@ -93,7 +94,7 @@ func TestRunMixTopic11ProducesWAVAndReport(t *testing.T) {
 			len(entries), entries)
 	}
 
-	// mix.wav must decode back to the control facts 100, -50, 150.
+	// mix.wav обязан обратно декодироваться в контрольные факты 100, -50, 150.
 	file, err := os.Open(result.WAVPath)
 	if err != nil {
 		t.Fatalf("open result wav: %v", err)
@@ -116,12 +117,14 @@ func TestRunMixTopic11ProducesWAVAndReport(t *testing.T) {
 	if result.SizeBytes != fileSize(t, result.WAVPath) {
 		t.Fatalf("recorded size %d differs from file %d", result.SizeBytes, fileSize(t, result.WAVPath))
 	}
-	// 44-byte header + 2 bytes per frame: guards the header math too.
+	// 44 байта заголовка + 2 байта на отсчёт: прикрывает и арифметику
+	// заголовка.
 	if want := int64(44 + 2*facts.Frames); result.SizeBytes != want {
 		t.Fatalf("result size = %d bytes, want %d (44-byte header + 16-bit frames)", result.SizeBytes, want)
 	}
 
-	// report.json on disk must carry the same facts as the returned report.
+	// report.json на диске обязан нести те же факты, что и возвращённый
+	// отчёт.
 	payload, err := os.ReadFile(result.ReportPath)
 	if err != nil {
 		t.Fatalf("read report: %v", err)
@@ -141,15 +144,16 @@ func TestRunMixTopic11ProducesWAVAndReport(t *testing.T) {
 		t.Fatalf("report sample rate %d does not match the written wav %d", onDisk.SampleRate, mixed.SampleRate)
 	}
 
-	// The control case must also run without clipping at the sum stage.
+	// Контрольный случай обязан также проходить без ограничения на этапе
+	// суммирования.
 	if report == nil || report.Clipped != 0 || report.Length != facts.Frames {
 		t.Fatalf("returned report = %+v", report)
 	}
 }
 
-// TestRunMixRereadsFixturesEachTime guards against hidden caching: the same
-// job mixed twice into two directories gives identical bytes, so results
-// never depend on leftover state from a previous run.
+// TestRunMixRereadsFixturesEachTime сторожит скрытое кэширование: одна и та
+// же задача, сведённая дважды в два каталога, даёт идентичные байты,
+// поэтому результат никогда не зависит от остатков прошлого прогона.
 func TestRunMixIsRepeatable(t *testing.T) {
 	job := topic11Job(t)
 
@@ -175,7 +179,7 @@ func TestRunMixIsRepeatable(t *testing.T) {
 	if string(a) != string(b) {
 		t.Fatal("two runs of the same job produced different bytes")
 	}
-	// Little-endian PCM16 sanity: the first frame is 100.
+	// Проверка little-endian PCM16: первый отсчёт равен 100.
 	if binary.LittleEndian.Uint16(a[44:46]) != 100 {
 		t.Fatal("result wav is not little-endian PCM16")
 	}
@@ -210,8 +214,8 @@ func TestRunMixFailureLeavesNoResults(t *testing.T) {
 	})
 }
 
-// assertNoFinalResults: a failed mix never leaves a complete mix.wav or
-// report.json behind; temporary files are removed by writeSynced.
+// assertNoFinalResults: неудавшееся сведение никогда не оставляет целых
+// mix.wav или report.json; временные файлы удаляются в writeSynced.
 func assertNoFinalResults(t *testing.T, dataDir string) {
 	t.Helper()
 

@@ -10,23 +10,24 @@ import (
 	"filelab/internal/audio"
 )
 
-// maxSniffBytes bounds the header walk: fmt sits at offset 12 in every
-// ordinary WAV, and files that prepend LIST/INFO metadata stay far below
-// this cap. A file hiding its fmt chunk behind 64 KiB of chunks is
-// rejected here although it might decode fine — a deliberate trade:
-// rejecting a pathological minority at upload time is cheaper than
-// re-reading whole uploads, and the worker stays the validation authority.
+// maxSniffBytes ограничивает обход заголовка: fmt стоит по смещению 12 в
+// любом обычном WAV, а файлы с метаданными LIST/INFO в начале остаются
+// далеко под этим потолком. Файл, прячущий fmt за 64 КиБ чанков, здесь
+// отвергается, хотя, может быть, и декодировался бы нормально — это
+// сознательная плата: отвергнуть патологическое меньшинство при загрузке
+// дешевле, чем перечитывать загрузки целиком, а авторитетом проверки
+// остаётся worker.
 const maxSniffBytes = 1 << 16
 
-// sniffWAVHeader reads just the chunk table of an uploaded file and
-// returns the sample rate of a mono PCM16 WAV. It performs no decoding:
-// it answers "is this plausibly a WAV we can mix" cheaply, while the
-// worker's audio.ReadWAV remains the authority that validates chunk
-// exactness, data size and sample content.
+// sniffWAVHeader читает только таблицу чанков загруженного файла и
+// возвращает частоту дискретизации моно PCM16 WAV. Он ничего не декодирует:
+// дёшево отвечает на вопрос «похоже ли это на WAV, который мы можем
+// свести», — а audio.ReadWAV worker'а остаётся авторитетом, проверяющим
+// точность чанков, размер данных и содержимое отсчётов.
 func sniffWAVHeader(filePath string) (sampleRate uint32, err error) {
 	file, err := os.Open(filePath)
 	if err != nil {
-		return 0, fmt.Errorf("open uploaded file: %w", err)
+		return 0, fmt.Errorf("не удалось открыть загруженный файл: %w", err)
 	}
 	defer file.Close()
 
@@ -34,17 +35,17 @@ func sniffWAVHeader(filePath string) (sampleRate uint32, err error) {
 	n, readErr := io.ReadFull(file, buf)
 	if readErr != nil &&
 		!errors.Is(readErr, io.ErrUnexpectedEOF) && !errors.Is(readErr, io.EOF) {
-		return 0, fmt.Errorf("read header: %w", readErr)
+		return 0, fmt.Errorf("не удалось прочитать заголовок: %w", readErr)
 	}
 	buf = buf[:n]
 
 	if len(buf) < 12 || string(buf[0:4]) != "RIFF" || string(buf[8:12]) != "WAVE" {
-		return 0, errors.New("not a RIFF/WAVE file")
+		return 0, errors.New("это не файл RIFF/WAVE")
 	}
 
-	// The walk stops at the smaller of the declared RIFF end and the bytes
-	// actually read; a truncated file runs out of chunks and lands in the
-	// "no fmt chunk" error below.
+	// Обход останавливается на меньшем из заявленного конца RIFF и
+	// фактически прочитанных байт; у обрезанного файла чанки кончаются, и он
+	// попадает в ошибку «нет чанка fmt» ниже.
 	riffSize := uint64(binary.LittleEndian.Uint32(buf[4:8]))
 	end := riffSize + 8 // uint64: no overflow, a bogus 0xFFFFFFFF just widens end
 	limit := uint64(len(buf))
@@ -57,30 +58,31 @@ func sniffWAVHeader(filePath string) (sampleRate uint32, err error) {
 
 		if id == "fmt " {
 			if size < 16 {
-				return 0, errors.New("fmt chunk is too small")
+				return 0, errors.New("чанк fmt слишком мал")
 			}
 			if body+16 > limit {
-				return 0, errors.New("fmt chunk is cut off in the sniff window")
+				return 0, errors.New("чанк fmt обрезан в окне проверки")
 			}
 			return validateFmt(buf[body : body+16])
 		}
 		if id == "data" {
-			// data may legally follow LIST/fact chunks but never fmt in the
-			// files this service accepts; a data-first table is garbage for
-			// our purposes and saying so early helps the user.
-			return 0, errors.New("data chunk found before fmt chunk")
+			// data вправе идти после чанков LIST/fact, но не после fmt в
+			// принимаемых этим сервисом файлах; таблица с data вперёд — для
+			// нас мусор, и сказать об этом рано полезнее для пользователя.
+			return 0, errors.New("чанк data встречается раньше чанка fmt")
 		}
 
 		pos = body + size
 		if size%2 != 0 {
-			pos++ // word-alignment pad byte
+			pos++ // байт-выравнивания по слову
 		}
 	}
-	return 0, errors.New("no fmt chunk near the file start")
+	return 0, errors.New("чанк fmt не найден в начале файла")
 }
 
-// validateFmt reads the fixed prefix of a fmt chunk body and refuses
-// everything this service cannot mix, mirroring audio.ReadWAV's checks.
+// validateFmt читает фиксированную префикс-часть тела чанка fmt и
+// отвергает всё, что этот сервис не может свести, повторяя проверки
+// audio.ReadWAV.
 func validateFmt(chunk []byte) (uint32, error) {
 	format := binary.LittleEndian.Uint16(chunk[0:2])
 	channels := binary.LittleEndian.Uint16(chunk[2:4])
@@ -89,13 +91,13 @@ func validateFmt(chunk []byte) (uint32, error) {
 
 	switch {
 	case format != 1:
-		return 0, fmt.Errorf("only PCM WAV is supported, got format code %d", format)
+		return 0, fmt.Errorf("поддерживается только PCM WAV, получен код формата %d", format)
 	case channels != 1:
-		return 0, fmt.Errorf("only mono WAV is supported, got %d channels", channels)
+		return 0, fmt.Errorf("поддерживаются только монофонические WAV (1 канал), получено %d каналов", channels)
 	case bits != 16:
-		return 0, fmt.Errorf("only 16-bit WAV is supported, got %d bits", bits)
+		return 0, fmt.Errorf("поддерживаются только 16-битные WAV, получено %d бит", bits)
 	case sampleRate == 0 || sampleRate > audio.MaxSampleRate:
-		return 0, fmt.Errorf("sample rate %d Hz is outside 1..%d Hz",
+		return 0, fmt.Errorf("частота дискретизации %d Гц вне диапазона 1..%d Гц",
 			sampleRate, audio.MaxSampleRate)
 	}
 	return sampleRate, nil

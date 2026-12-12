@@ -62,7 +62,7 @@ func TestProcessRejectsWrongOffsetsCount(t *testing.T) {
 }
 
 func TestProcessRejectsOversizedOffsetsJSON(t *testing.T) {
-	// Valid JSON, but whitespace pushes it past the byte limit.
+	// Валидный JSON, но пробелы выводят его за лимит в байтах.
 	offsets := strings.Repeat(" ", MaxOffsetsJSONBytes) + "[0, 1]"
 
 	_, _, err := ProcessFiles(fixtureWAVs(), strings.NewReader(offsets))
@@ -94,7 +94,7 @@ func TestProcessRejectsUnreadableOffsetsReader(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected an error")
 	}
-	if !strings.Contains(err.Error(), "read offsets") {
+	if !strings.Contains(err.Error(), "прочитать смещения") {
 		t.Errorf("error = %v, want one about reading the offsets", err)
 	}
 }
@@ -145,7 +145,7 @@ func TestProcessRejectsMalformedOffsets(t *testing.T) {
 	}
 }
 
-// An offset beyond the result limit must be rejected before the audio is read.
+// Смещение за пределами итоговой длины должно отвергаться до чтения аудио.
 func TestProcessRejectsOffsetAboveLimit(t *testing.T) {
 	offsets := "[0, " + fmt.Sprint(MaxMixFrames) + "]"
 
@@ -154,7 +154,7 @@ func TestProcessRejectsOffsetAboveLimit(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected an error")
 	}
-	if !strings.Contains(err.Error(), "frame limit") {
+	if !strings.Contains(err.Error(), "предел") {
 		t.Errorf("error = %v, want one about the frame limit", err)
 	}
 }

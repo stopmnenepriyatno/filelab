@@ -1,10 +1,11 @@
-// Package migrations embeds the SQL migration files so that the binary
-// applies the schema without needing the source tree next to it.
+// Пакет migrations встраивает SQL-файлы миграций, чтобы бинарник
+// применял схему без исходного дерева рядом с собой.
 package migrations
 
 import "embed"
 
-// FS holds every *.sql file in this directory, applied in filename order.
+// FS содержит все файлы *.sql в этом каталоге; они применяются по
+// порядку имён файлов.
 //
 //go:embed *.sql
 var FS embed.FS

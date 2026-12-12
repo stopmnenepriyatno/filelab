@@ -12,11 +12,11 @@ import (
 	"filelab/internal/storage"
 )
 
-// The runner tests drive real child processes: /bin/sh scripts play the
-// role of the handler, so start, wait, kill and exit-code paths are the
-// production ones, not stubs.
+// Тесты runner'а гоняют настоящие дочерние процессы: роли обработчика
+// играют скрипты /bin/sh, поэтому пути запуска, ожидания, убийства и кодов
+// выхода — настоящие, из продакшена, а не заглушки.
 
-// scriptBody resolves the -data-dir argument the runner passes.
+// scriptGetDataDir разбирает аргумент -data-dir, который передаёт runner.
 const scriptGetDataDir = `dir=""
 prev=""
 for a in "$@"; do
@@ -34,8 +34,8 @@ func writeHandler(t *testing.T, body string) string {
 	return path
 }
 
-// successHandler mimics the real child: results go to the job directory
-// under the two final names.
+// successHandler имитирует настоящий потомок: результаты ложатся в
+// каталог задачи под двумя финальными именами.
 func successHandler(t *testing.T) string {
 	return writeHandler(t, `
 mkdir -p "$dir"
@@ -98,7 +98,8 @@ func (h *runnerHarness) createJob(t *testing.T) *storage.Job {
 	return job
 }
 
-// waitForJob polls until the job reaches a terminal state or the deadline.
+// waitForTerminal опрашивает, пока задача не достигнет терминального
+// состояния или дедлайна.
 func (h *runnerHarness) waitForTerminal(t *testing.T, id string) *storage.Job {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
@@ -248,9 +249,10 @@ sleep 30
 	}
 }
 
-// TestRunnerNeverExceedsMaxParallel checks the queue limit where a plain
-// "it ran" test cannot see: the children report their own start and end,
-// and the merged event log says how many ran at once.
+// TestRunnerNeverExceedsMaxParallel проверяет лимит очереди там, где
+// тест «просто выполнилось» его не увидит: потомки сами сообщают о
+// старте и конце, а объединённый журнал событий показывает, сколько
+// работало одновременно.
 func TestRunnerNeverExceedsMaxParallel(t *testing.T) {
 	logPath := filepath.Join(t.TempDir(), "events.log")
 	t.Setenv("FILELAB_EVENT_LOG", logPath)
@@ -321,11 +323,12 @@ exit 0
 	}
 }
 
-// TestRunnerRecoveryInterruptsExpiredJob exercises the crash-recovery path
-// end to end: the lease of a live child is pushed into the past (what a
-// dead worker's lease looks like to the recovery pass), the runner's own
-// recovery must fail the job as interrupted, and neither the late renewal
-// nor the late success of the child may resurrect it.
+// TestRunnerRecoveryInterruptsExpiredJob проводит путь восстановления после
+// падения от начала до конца: аренда живого потомка задвигается в
+// прошлое (так выглядит мёртвая аренда упавшего worker'а для обхода
+// восстановления), собственное восстановление runner'а обязано помечать
+// задачу failed как прерванную, и ни позднее продление, ни поздний успех
+// потомка не должны её воскресить.
 func TestRunnerRecoveryInterruptsExpiredJob(t *testing.T) {
 	handler := writeHandler(t, `
 sleep 2
@@ -337,14 +340,14 @@ exit 0
 	h := newHarness(t, handler, nil)
 	job := h.createJob(t)
 
-	// Start the worker first; the claim and lease then look exactly like a
-	// worker that died after taking this job.
+	// Сначала запускаем worker: захват и аренда затем выглядят ровно как у
+	// worker'а, умершего после взятия этой задачи.
 	done := make(chan error, 1)
 	go func() { done <- h.runner.Run(context.Background()) }()
 
 	h.waitForRunning(t, job.ID)
 
-	// Simulate the dead worker: its lease is already behind us.
+	// Имитируем мёртвого worker: его аренда уже в прошлом.
 	if _, err := h.store.DB().ExecContext(context.Background(),
 		`UPDATE jobs SET lease_expires_at = ? WHERE id = ?`,
 		time.Now().UTC().Add(-time.Hour).Format(storage.TimeLayout), job.ID); err != nil {
@@ -366,8 +369,8 @@ exit 0
 		time.Sleep(25 * time.Millisecond)
 	}
 
-	// The child was still sleeping when recovery fired: whatever it decides
-	// to do afterwards, the row stays failed/interrupted.
+	// На момент восстановления потомок ещё спал: что бы он потом ни
+	// решил, строка остаётся failed/interrupted.
 	time.Sleep(2500 * time.Millisecond)
 	got, err := h.store.GetJob(context.Background(), job.ID)
 	if err != nil {
@@ -377,8 +380,8 @@ exit 0
 		t.Fatalf("recovered job drifted to %s/%s", got.State, got.ErrorCode)
 	}
 
-	// With the queue empty and no children left, Run must now return on
-	// its own (ExitWhenIdle).
+	// Когда очередь пуста и потомков не осталось, Run обязан теперь
+	// вернуться сам (ExitWhenIdle).
 	select {
 	case err := <-done:
 		if err != nil {
@@ -389,9 +392,9 @@ exit 0
 	}
 }
 
-// TestRunnerShutdownInterruptsRunningJob checks the graceful path: the
-// process gets a cancellation, kills its child, and records interrupted
-// immediately instead of leaving the row for the lease.
+// TestRunnerShutdownInterruptsRunningJob проверяет штатный путь: процесс
+// получает отмену, убивает потомка и сразу записывает interrupted, а не
+// оставляет строку на растерзание аренде.
 func TestRunnerShutdownInterruptsRunningJob(t *testing.T) {
 	handler := writeHandler(t, `
 sleep 30
@@ -404,7 +407,7 @@ sleep 30
 	go func() { done <- h.runner.Run(ctx) }()
 
 	h.waitForRunning(t, job.ID)
-	time.Sleep(200 * time.Millisecond) // let the lease renewal settle
+	time.Sleep(200 * time.Millisecond) // дождаться, пока аренда устоится
 	cancel()
 
 	select {
@@ -463,7 +466,7 @@ func TestNewRunnerValidatesConfig(t *testing.T) {
 	for _, tc := range bad {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := base()
-			cfg.Lease = 3 * time.Second // the "defaults" are lease 3m/timeout 5m
+			cfg.Lease = 3 * time.Second // «по умолчанию» здесь аренда 3м/тайм-аут 5м
 			cfg.JobTimeout = 3 * time.Second
 			tc.tweak(&cfg)
 			if _, err := NewRunner(cfg); err == nil {
@@ -472,9 +475,9 @@ func TestNewRunnerValidatesConfig(t *testing.T) {
 		})
 	}
 
-	// The child handler must exist as an executable path; NewRunner does
-	// not stat it (that is exec's job at spawn time), but it must fall back
-	// to the running binary when no explicit path is given.
+	// Файл обработчика обязан существовать как путь к исполняемому файлу;
+	// NewRunner его не проверяет (это дело exec в момент запуска), но при
+	// отсутствии явного пути обязан откатиться к запущенному бинарнику.
 	cfg := base()
 	cfg.Lease = 3 * time.Second
 	cfg.JobTimeout = 3 * time.Second
@@ -490,8 +493,8 @@ func TestNewRunnerValidatesConfig(t *testing.T) {
 	}
 }
 
-// TestChildRunRefusesUnclaimedJob pins the child contract: only a job in
-// state running may be mixed by a child.
+// TestChildRunRefusesUnclaimedJob фиксирует контракт потомка: свести может
+// только задачу в состоянии running.
 func TestChildRunRefusesUnclaimedJob(t *testing.T) {
 	dir := t.TempDir()
 	store, err := storage.Open(filepath.Join(dir, "db.sqlite"))
@@ -514,7 +517,7 @@ func TestChildRunRefusesUnclaimedJob(t *testing.T) {
 		t.Fatal("ChildRun mixed a job that was still queued")
 	}
 
-	// And an unknown id must fail, not panic.
+	// И неизвестный id обязан упасть ошибкой, а не паникой.
 	if err := ChildRun(context.Background(), store, "ffffffff", dataDir); err == nil {
 		t.Fatal("ChildRun accepted a nonexistent job")
 	}

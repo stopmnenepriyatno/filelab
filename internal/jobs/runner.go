@@ -18,8 +18,8 @@ import (
 	"filelab/internal/storage"
 )
 
-// Job failure codes this runner produces; the text stored is English for
-// the log, the user-facing wording is the web layer's job later.
+// Коды отказов задачи, которые производит этот runner; текст сохраняется
+// на русском, потому что он показывается пользователю в интерфейсе.
 const (
 	CodeTimeout       = storage.CodeTimeout
 	CodeCrashed       = storage.CodeCrashed
@@ -27,34 +27,35 @@ const (
 	CodeLostLease     = storage.CodeLostLease
 	CodeInterrupted   = storage.CodeInterrupted
 	CodeMissingResult = storage.CodeMissingResult
-	// CodeChildFailed labels a child that exited non-zero with its own
-	// error (validation, bad WAV, offsets JSON): the message comes from the
-	// child report or its captured stderr.
+	// CodeChildFailed помечает потомка, завершившегося с ненулевым кодом
+	// и своей ошибкой (проверка, битый WAV, JSON смещений): сообщение берётся
+	// из отчёта потомка или его перехваченного stderr.
 	CodeChildFailed = storage.CodeWorkerFailed
 )
 
-// Config configures a Runner. Zero durations and MaxParallel get defaults
-// from DefaultConfig; NewRunner validates what is left.
+// Config настраивает Runner. Нулевые длительности и MaxParallel получают
+// значения из DefaultConfig; NewRunner проверяет остальное.
 type Config struct {
 	Store    *storage.Store
-	DBPath   string // the child opens the same database file
-	DataDir  string // root of per-job output directories
-	WorkerID string // unique per worker process; generated when empty
+	DBPath   string // потомок открывает тот же файл базы данных
+	DataDir  string // корень каталогов результатов задач
+	WorkerID string // уникален на процесс worker; генерируется, если пустой
 
-	MaxParallel  int           // concurrent children (default 1)
-	PollInterval time.Duration // between claim attempts (default 1s)
-	Lease        time.Duration // job lease, renewed while the child runs (default 3m)
-	JobTimeout   time.Duration // hard per-job timeout, 0 keeps the default (5m)
+	MaxParallel  int           // одновременно работающих потомков (по умолчанию 1)
+	PollInterval time.Duration // пауза между попытками захвата (по умолчанию 1с)
+	Lease        time.Duration // аренда задачи, продлевается пока работает потомок (по умолчанию 3м)
+	JobTimeout   time.Duration // жёсткий тайм-аут задачи, 0 оставляет значение по умолчанию (5м)
 
-	HandlerPath  string // executable for the child process (default: own binary)
-	ExitWhenIdle bool   // return once the queue is empty and nothing runs
+	HandlerPath  string // исполняемый файл для дочернего процесса (по умолчанию: свой бинарник)
+	ExitWhenIdle bool   // вернуться, когда очередь опустеет и ничего не работает
 	Log          *log.Logger
 }
 
-// DefaultConfig is the shape a production worker runs with: one job at a
-// time, a three-minute lease renewed every third of it, and a five-minute
-// hard timeout. A crashed worker's jobs are recovered no later than one
-// lease after the crash, and the API process never runs any of this.
+// DefaultConfig — конфигурация, под которым worker работает в бою: одна
+// задача за раз, трёхминутная аренда, продлеваемая каждые треть от неё, и
+// пятиминутный жёсткий тайм-аут. Задачи упавшего worker'а восстанавливаются
+// не позднее чем через аренду после падения, а процесс API ничего из этого
+// не выполняет.
 func DefaultConfig() Config {
 	return Config{
 		MaxParallel:  1,
@@ -64,13 +65,13 @@ func DefaultConfig() Config {
 	}
 }
 
-// Runner claims queued jobs and gives each one a child process. Run returns
-// when ctx is cancelled (after reaping the children) or, with ExitWhenIdle,
-// once the queue drained and every child finished.
+// Runner захватывает queued-задачи и даёт каждой дочерний процесс. Run
+// возвращается, когда ctx отменён (после сбора потомков) или, с
+// ExitWhenIdle, когда очередь опустела и все потомки завершились.
 type Runner struct {
 	cfg      Config
 	workerID string
-	active   int64 // children currently running, for the ExitWhenIdle test
+	active   int64 // работающие сейчас потомки — для проверки ExitWhenIdle
 }
 
 func NewRunner(cfg Config) (*Runner, error) {
@@ -118,11 +119,11 @@ func NewRunner(cfg Config) (*Runner, error) {
 	if cfg.MaxParallel < 1 {
 		return nil, fmt.Errorf("jobs: MaxParallel must be >= 1, got %d", cfg.MaxParallel)
 	}
-	// A job longer than the lease is fine only because the runner renews
-	// the lease every third of it; without room for renewals a long mix
-	// would be declared interrupted while still running. The 3 s floor is
-	// what lets component tests watch a renewal cycle in about a second;
-	// production leases are minutes.
+	// Задача длиннее аренды допустима только потому, что runner продлевает
+	// аренду каждые её трети; без запаса на продления долгое сведение
+	// объявлялось бы прерванным, ещё работая. Нижняя граница 3 с позволяет
+	// компонентным тестам наблюдать цикл продления примерно за секунду; в бою
+	// аренды — минуты.
 	if cfg.Lease < 3*time.Second || cfg.JobTimeout > 3*cfg.Lease {
 		return nil, fmt.Errorf(
 			"jobs: lease %s is too short for a job timeout of %s "+
@@ -135,10 +136,10 @@ func NewRunner(cfg Config) (*Runner, error) {
 	return &Runner{cfg: cfg, workerID: cfg.WorkerID}, nil
 }
 
-// Run is the worker loop: recover, then claim-while-free, then wait for the
-// next tick. Every database problem is transient by construction: the store
-// already retried locks, and anything left is logged and retried next tick
-// rather than failing the worker.
+// Run — цикл worker'а: восстановление, затем захват пока есть слоты,
+// затем ожидание следующего тика. Каждая проблема с базой по построению
+// временная: хранилище уже повторяет блокировки, а остаток логируется и
+// повторяется на следующем тике, а не роняет worker.
 func (r *Runner) Run(ctx context.Context) error {
 	if ids, err := r.cfg.Store.ExpireInterrupted(ctx); err != nil {
 		r.cfg.Log.Printf("startup recovery skipped: %v", err)
@@ -162,7 +163,7 @@ func (r *Runner) Run(ctx context.Context) error {
 			select {
 			case sem <- struct{}{}:
 			default:
-				break claimed // all slots busy
+				break claimed // все слоты заняты
 			}
 
 			job, err := r.cfg.Store.ClaimJob(ctx, r.workerID, r.cfg.Lease)
@@ -172,11 +173,11 @@ func (r *Runner) Run(ctx context.Context) error {
 					break claimed
 				}
 				r.cfg.Log.Printf("claim failed: %v", err)
-				break claimed // retry on the next tick
+				break claimed // повтор на следующем тике
 			}
 			if job == nil {
 				<-sem
-				break claimed // queue empty for now
+				break claimed // очередь пока пуста
 			}
 
 			atomic.AddInt64(&r.active, 1)
@@ -203,8 +204,8 @@ func (r *Runner) Run(ctx context.Context) error {
 
 		select {
 		case <-ctx.Done():
-			// Children were started with this context, so cancelling it
-			// already signalled them; wait for them to be reaped below.
+			// Потомки запущены с этим контекстом, поэтому его отмена уже
+			// подала им сигнал; ждём их сбора ниже.
 		case <-ticker.C:
 		}
 		if ctx.Err() != nil {
@@ -212,14 +213,14 @@ func (r *Runner) Run(ctx context.Context) error {
 		}
 	}
 
-	// Graceful shutdown stop: every child is killed by the cancelled
-	// context, runJob records the failure, and the lease of anything it
-	// could not record expires on its own.
+	// Штатная остановка: каждый потомок убит отменённым контекстом,
+	// runJob зафиксирует отказ, а аренда того, что зафиксировать не
+	// удалось, истечёт сама.
 	done := make(chan struct{})
 	go func() {
-		// Wait reaps the children; Run must not return before their
-		// finalizers wrote the database, otherwise a supervisor would see
-		// 'running' rows that are actually finished.
+		// Wait собирает потомков; Run не должен вернуться раньше, чем их
+		// финализаторы запишут базу, иначе супервизор увидит строки
+		// 'running', которые уже завершены.
 		for {
 			if atomic.LoadInt64(&r.active) == 0 {
 				close(done)
@@ -236,19 +237,20 @@ func (r *Runner) Run(ctx context.Context) error {
 	return ctx.Err()
 }
 
-// runJob supervises one child: start, lease renewal, wait, then exactly one
-// guarded database transition. The transition is the commit point of the
-// job, which is why the results are fully renamed before it is attempted.
+// runJob надзирать за одним потомком: запуск, продление аренды, ожидание,
+// затем ровно один защищённый переход в базе. Переход — точка коммита
+// задачи, поэтому результаты полностью переименованы до его попытки.
 func (r *Runner) runJob(ctx context.Context, job *storage.Job) {
 	dataDir := filepath.Join(r.cfg.DataDir, job.ID)
 
-	// Child report from a previous lease attempt of this same runner cannot
-	// exist (no retries yet), but clearing it keeps a stale file from being
-	// mistaken for the current failure.
+	// Отчёт потомка от предыдущей попытки аренды этой же копии runner'а
+	// существовать не может (ретраев пока нет), но удаление не даст
+	// устаревшему файлу сойти за текущий отказ.
 	_ = os.Remove(filepath.Join(dataDir, ChildReportName))
 
-	// runCtx kills the child on shutdown or timeout; the finalize steps use
-	// a detached context so a shutdown still records the outcome.
+	// runCtx убивает потомка при остановке или тайм-ауте; шаги финализации
+	// используют отдельный контекст, чтобы остановка всё равно записала
+	// исход.
 	runCtx, cancelRun := context.WithCancel(ctx)
 	defer cancelRun()
 	timedCtx := runCtx
@@ -264,20 +266,20 @@ func (r *Runner) runJob(ctx context.Context, job *storage.Job) {
 		"-data-dir", dataDir,
 		"-job", job.ID,
 	)
-	// exec.CommandContext only ever kills the process it started. The
-	// handler is a plain program today but a shell wrapper, a tool that
-	// spawns helpers or a test script with `sleep &` all leave descendants
-	// behind, so the child runs in its own process group and every kill
-	// below addresses the whole group.
+	// exec.CommandContext убивает только запущенный им процесс. Обработчик
+	// сегодня обычная программа, но shell-обёртка, инструмент, порождающий
+	// помощников, или тестовый скрипт с `sleep &` оставляют потомков, поэтому
+	// дочерний процесс стартует в собственной группе процессов, и каждое
+	// убийство ниже бьёт по всей группе.
 	setChildProcGroup(cmd)
 
-	// stderr goes to a private temporary file, not a pipe: a pipe would
-	// make cmd.Wait block until every grandchild (a mixed-in `sleep`, a
-	// hung tool) closes its copy, so a killed child would linger in Wait
-	// for the grandchild's full lifetime.
+	// stderr идёт в приватный временный файл, а не в пайп: в пайпе
+	// cmd.Wait блокировался бы, пока каждый внучатый процесс (примешанный
+	// `sleep`, зависший инструмент) не закроет свою копию, поэтому убитый
+	// потомок висел бы в Wait всю жизнь внука.
 	stderrFile, fileErr := os.CreateTemp("", "filelab-child-stderr-")
 	if fileErr != nil {
-		r.fail(job, dataDir, CodeSpawnFailed, fmt.Sprintf("create stderr capture: %v", fileErr))
+		r.fail(job, dataDir, CodeSpawnFailed, fmt.Sprintf("сбой создания файла stderr: %v", fileErr))
 		return
 	}
 	defer func() {
@@ -301,11 +303,11 @@ func (r *Runner) runJob(ctx context.Context, job *storage.Job) {
 			ok, err := r.cfg.Store.RenewLease(ctx, job.ID, r.workerID, r.cfg.Lease)
 			if err != nil {
 				r.cfg.Log.Printf("job %s: lease renew error: %v", job.ID, err)
-				continue // transient: WAL readers cannot block us, locks already retried
+				continue // временно: WAL-читатели нас не блокируют, блокировки уже повторены
 			}
 			if !ok {
-				// The job is no longer ours (recovered or closed): stop the
-				// child so two workers never run the same id at once.
+				// Задача больше не наша (восстановлена или закрыта): остановить
+				// потомка, чтобы два worker'а никогда не выполняли один id.
 				lostOnce.Do(func() {
 					close(leaseLost)
 					cancelRun()
@@ -317,16 +319,15 @@ func (r *Runner) runJob(ctx context.Context, job *storage.Job) {
 	defer func() { close(stopRenew) }()
 
 	if err := cmd.Start(); err != nil {
-		r.fail(job, dataDir, CodeSpawnFailed, fmt.Sprintf("start handler: %v", err))
+		r.fail(job, dataDir, CodeSpawnFailed, fmt.Sprintf("не удалось запустить обработчик: %v", err))
 		return
 	}
 
-	// Group kill when the job timeout or a shutdown expires the context:
-	// CommandContext itself only hits the group leader. Installed after
-	// cmd.Start() so the pid read is ordered after exec filled it in.
-	// Whatever the outcome, descendants must not outlive the supervision:
-	// a normally exited child that leaked background work gets the same
-	// group kill (usually a no-op that answers ESRCH).
+	// Групповое убийство, когда истёк дедлайн: сам CommandContext бьёт
+	// только по лидеру группы. Установлено после cmd.Start(), чтобы чтение
+	// pid было упорядочено после exec. При любом исходе потомки не должны
+	// пережить надзор: и нормально завершившийся потомок, оставивший фоновую
+	// работу, получает то же групповое убийство (обычно no-op с ESRCH).
 	childPid := cmd.Process.Pid
 	go func() {
 		<-timedCtx.Done()
@@ -342,13 +343,13 @@ func (r *Runner) runJob(ctx context.Context, job *storage.Job) {
 	case err = <-waitErr:
 	case <-leaseLost:
 		<-waitErr
-		r.fail(job, dataDir, CodeLostLease, "lease expired while the job ran; another worker may have taken the job over")
+		r.fail(job, dataDir, CodeLostLease, "аренда истекла во время выполнения задачи; возможно, её забрал другой worker")
 		return
 	case <-ctx.Done():
-		// Shutdown: the context cancels the child; collect it so no zombie
-		// is left, then record the interruption.
+		// Остановка: контекст отменяет потомка; собрать его, чтобы не
+		// осталось зомби, затем записать прерывание.
 		<-waitErr
-		r.fail(job, dataDir, CodeInterrupted, "worker shut down while the job was running")
+		r.fail(job, dataDir, CodeInterrupted, "worker остановлен во время выполнения задачи")
 		return
 	}
 
@@ -362,34 +363,34 @@ func (r *Runner) runJob(ctx context.Context, job *storage.Job) {
 		message = readTail(stderrFile, 4096)
 	}
 	if message == "" {
-		message = fmt.Sprintf("handler exited with code %d", exitCodeOf(err))
+		message = fmt.Sprintf("обработчик завершился с кодом %d", exitCodeOf(err))
 	}
 	code := CodeChildFailed
 	if sig := signalOf(err); sig != "" {
 		code = CodeCrashed
-		message = fmt.Sprintf("handler killed by %s: %s", sig, message)
+		message = fmt.Sprintf("обработчик убит сигналом %s: %s", sig, message)
 	}
 	if errors.Is(err, context.DeadlineExceeded) || wasTimedOut(timedCtx, ctx, err) {
 		code = CodeTimeout
-		message = fmt.Sprintf("job exceeded the %s timeout: %s", r.cfg.JobTimeout, message)
+		message = fmt.Sprintf("задача превысила тайм-аут %s: %s", r.cfg.JobTimeout, message)
 	}
 	r.fail(job, dataDir, code, message)
 }
 
-// succeed verifies the child's renamed results and commits the job. The
-// files existing is not trusted blindly: the database must not point at
-// paths that are not there when the HTTP layer later serves them.
+// succeed проверяет переименованные результаты потомка и коммитит задачу.
+// наличию файлов не верят вслепую: база не должна указывать на пути,
+// которых нет, когда HTTP-слой начнёт их отдавать.
 func (r *Runner) succeed(job *storage.Job, dataDir string) {
 	wavPath := filepath.Join(dataDir, ResultWAVName)
 	reportPath := filepath.Join(dataDir, ResultReportName)
 
 	info, err := os.Stat(wavPath)
 	if err != nil {
-		r.fail(job, dataDir, CodeMissingResult, fmt.Sprintf("handler exited cleanly but %s is missing: %v", ResultWAVName, err))
+		r.fail(job, dataDir, CodeMissingResult, fmt.Sprintf("обработчик завершился удачно, но %s отсутствует: %v", ResultWAVName, err))
 		return
 	}
 	if _, err := os.Stat(reportPath); err != nil {
-		r.fail(job, dataDir, CodeMissingResult, fmt.Sprintf("handler exited cleanly but %s is missing: %v", ResultReportName, err))
+		r.fail(job, dataDir, CodeMissingResult, fmt.Sprintf("обработчик завершился удачно, но %s отсутствует: %v", ResultReportName, err))
 		return
 	}
 
@@ -410,11 +411,11 @@ func (r *Runner) succeed(job *storage.Job, dataDir string) {
 	r.cfg.Log.Printf("job %s succeeded", job.ID)
 }
 
-// fail records a failed transition and logs when recovery beat us to it.
-// A recorded failure is terminal, so the job's data directory (partial
-// temp files, child report) is removed right after the transition; only
-// after done, because otherwise recovery may have handed the job to a
-// worker that is already writing into that same directory.
+// fail записывает переход в failed и логирует, когда восстановление успело
+// раньше. Записанный отказ терминален, поэтому каталог данных задачи
+// (недописанные временные файлы, отчёт потомка) удаляется сразу после
+// перехода; только после done, иначе восстановление могло передать задачу
+// worker'у, который уже пишет в тот же каталог.
 func (r *Runner) fail(job *storage.Job, dataDir, code, message string) {
 	done, err := r.finalizeDetached(job, storage.StateFailed, nil, &storage.Failure{
 		Code:    code,
@@ -432,23 +433,23 @@ func (r *Runner) fail(job *storage.Job, dataDir, code, message string) {
 	r.cfg.Log.Printf("job %s failed (%s): %s", job.ID, code, message)
 }
 
-// finalizeDetached writes the transition even while the runner context is
-// being cancelled, which is what lets a graceful shutdown record an
-// interrupted job instead of leaving it to the lease.
+// finalizeDetached пишет переход даже при отменённом контексте runner'а —
+// именно поэтому штатная остановка может записать прерванную задачу, а не
+// полагаться на истечение аренды.
 func (r *Runner) finalizeDetached(job *storage.Job, state storage.State, result *storage.Result, failure *storage.Failure) (bool, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	return r.cfg.Store.Finalize(ctx, job.ID, r.workerID, state, result, failure)
 }
 
-// wasTimedOut distinguishes "the job timeout killed the child" from "the
-// runner shutdown killed it": with both contexts cancelled the wait error is
-// the same *ExitError, so the deadline context decides.
+// wasTimedOut различает «тайм-аут задачи убил потомка» и «его убила
+// остановка runner'а»: при отменённых обоих контекстах ошибка wait —
+// одна и та же *ExitError, поэтому решает контекст дедлайна.
 func wasTimedOut(timedCtx, runCtx context.Context, err error) bool {
 	return errors.Is(timedCtx.Err(), context.DeadlineExceeded) && runCtx.Err() == nil
 }
 
-// exitCodeOf maps a wait error to the child's exit code (0 for nil).
+// exitCodeOf превращает ошибку wait в код завершения потомка (0 для nil).
 func exitCodeOf(err error) int {
 	if err == nil {
 		return 0
@@ -460,8 +461,9 @@ func exitCodeOf(err error) int {
 	return -1
 }
 
-// signalOf names the signal that killed the child, "" when it exited by
-// itself. exec only sets Status to a syscall.WaitStatus for direct children.
+// signalOf называет сигнал, убивший потомка, "" если он завершился сам.
+// exec заполняет Status значением syscall.WaitStatus только для прямых
+// потомков.
 func signalOf(err error) string {
 	var exitErr *exec.ExitError
 	if !errors.As(err, &exitErr) {
@@ -474,7 +476,8 @@ func signalOf(err error) string {
 	return status.Signal().String()
 }
 
-// readChildReport bounds what an unbounded child message can cost.
+// readChildReport ограничивает, сколько может стоить неограниченное
+// сообщение потомка.
 func readChildReport(dataDir string) string {
 	file, err := os.Open(filepath.Join(dataDir, ChildReportName))
 	if err != nil {
@@ -489,10 +492,10 @@ func readChildReport(dataDir string) string {
 	return string(payload)
 }
 
-// readTail returns at most the last limit bytes of f, which is what a
-// failure message should show: the last words before the crash, not the
-// first words of an endless log. f is read concurrently with the child's
-// writes via ReadAt, so no shared offset is involved.
+// readTail возвращает не больше последних limit байт из f — именно то,
+// что должно быть в сообщении об отказе: последние слова перед падением, а
+// не начало бесконечного журнала. f читается параллельно с записями
+// потомка через ReadAt, поэтому общий offset не участвует.
 func readTail(f *os.File, limit int) string {
 	size, err := f.Seek(0, io.SeekEnd)
 	if err != nil {

@@ -17,26 +17,27 @@ import (
 	"filelab/internal/storage"
 )
 
-// handleCreateJob is POST /api/jobs: it accepts one multipart upload
-// (fields "wavs" with 2..5 WAV parts in order, field "offsets" with one
-// JSON), files it under a generated per-job directory and creates the
-// queued row. Nothing is processed here beyond a cheap header sniff; the
-// 202 response hands the client a status URL and the worker does the rest.
+// handleCreateJob — это POST /api/jobs: принимает одну multipart-загрузку
+// (поле "wavs" с 2..5 WAV-частями по порядку, поле "offsets" с одним
+// JSON), складывает её в сгенерированный каталог задачи и создаёт строку
+// queued. Здесь ничего не обрабатывается, кроме дешёвой проверки
+// заголовка; ответ 202 отдаёт клиенту URL статуса, а остальное делает
+// worker.
 //
-// Any rejection deletes the partially written upload directory; the
-// caller-visible promise is "either a queued job or nothing at all".
+// Любой отказ удаляет частично записанный каталог загрузки; видимое
+// обещание: «либо задача в очереди, либо ничего».
 func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, MaxRequestBodyBytes)
 
 	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || mediaType != "multipart/form-data" {
 		writeError(w, http.StatusBadRequest,
-			"expected a multipart/form-data upload with fields 'wavs' and 'offsets'")
+			"ожидалась multipart/form-data-загрузка с полями 'wavs' и 'offsets'")
 		return
 	}
 	mr, err := r.MultipartReader()
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "malformed multipart upload")
+		writeError(w, http.StatusBadRequest, "некорректная multipart-загрузка")
 		return
 	}
 
@@ -48,7 +49,7 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 	committed := false
 	defer func() {
 		if !committed {
-			_ = os.RemoveAll(dir) // rollback: no half-created inputs
+			_ = os.RemoveAll(dir) // откат: никаких наполовину созданных входов
 		}
 	}()
 
@@ -56,7 +57,7 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 		wavPaths  []string
 		offsets   []int
 		offsetsAt string
-		rate      uint32 // sample rate of the first WAV; all must match
+		rate      uint32 // частота дискретизации первого WAV; у всех она одинакова
 		total     int64
 	)
 
@@ -76,16 +77,16 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 		case "wavs":
 			if part.FileName() == "" {
 				part.Close()
-				writeError(w, http.StatusBadRequest, "field 'wavs' must carry files")
+				writeError(w, http.StatusBadRequest, "поле 'wavs' должно содержать файлы")
 				return
 			}
 			if len(wavPaths) >= MaxWAVFiles {
 				part.Close()
 				writeError(w, http.StatusBadRequest,
-					fmt.Sprintf("at most %d WAV files are supported", MaxWAVFiles))
+					fmt.Sprintf("поддерживается не более %d WAV-файлов", MaxWAVFiles))
 				return
 			}
-			// Generated names: the user file name is never a path here.
+			// Сгенерированные имена: имя пользовательского файла здесь — не путь.
 			target := filepath.Join(dir, fmt.Sprintf("track-%d.wav", len(wavPaths)))
 			n, err := saveLimited(part, target, MaxWAVFileBytes, nil, &total)
 			part.Close()
@@ -97,26 +98,26 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 			}
 			if n > MaxWAVFileBytes {
 				writeError(w, http.StatusRequestEntityTooLarge,
-					fmt.Sprintf("file %s is larger than %s",
+					fmt.Sprintf("файл %s больше %s",
 						describeName(part.FileName()), humanBytes(MaxWAVFileBytes)))
 				return
 			}
 			if total > MaxTotalUploadBytes {
 				writeError(w, http.StatusRequestEntityTooLarge,
-					fmt.Sprintf("the upload is larger than %s in total", humanBytes(MaxTotalUploadBytes)))
+					fmt.Sprintf("суммарный размер загрузки больше %s", humanBytes(MaxTotalUploadBytes)))
 				return
 			}
 			fileRate, err := sniffWAVHeader(target)
 			if err != nil {
 				writeError(w, http.StatusBadRequest,
-					fmt.Sprintf("%s is not an accepted WAV: %v", describeName(part.FileName()), err))
+					fmt.Sprintf("%s — не принятый WAV: %v", describeName(part.FileName()), err))
 				return
 			}
 			if rate == 0 {
 				rate = fileRate
 			} else if fileRate != rate {
 				writeError(w, http.StatusBadRequest,
-					fmt.Sprintf("%s has sample rate %d Hz but the earlier file has %d Hz; all files must share one sample rate",
+					fmt.Sprintf("у файла %s частота дискретизации %d Гц, у предыдущего файла — %d Гц; все файлы должны иметь одну частоту дискретизации",
 						describeName(part.FileName()), fileRate, rate))
 				return
 			}
@@ -125,16 +126,16 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 		case "offsets":
 			if part.FileName() == "" {
 				part.Close()
-				writeError(w, http.StatusBadRequest, "field 'offsets' must carry the offsets JSON file")
+				writeError(w, http.StatusBadRequest, "поле 'offsets' должно содержать JSON-файл со смещениями")
 				return
 			}
 			if offsetsAt != "" {
 				part.Close()
-				writeError(w, http.StatusBadRequest, "exactly one offsets JSON file is expected")
+				writeError(w, http.StatusBadRequest, "ожидается ровно один JSON-файл со смещениями")
 				return
 			}
-			// The JSON is small, so a memory copy serves validation
-			// without re-reading the file.
+			// JSON маленький, поэтому копия в памяти даёт проверку
+			// без повторного чтения файла.
 			var payload bytes.Buffer
 			target := filepath.Join(dir, "offsets.json")
 			n, err := saveLimited(part, target, MaxOffsetsBytes, &payload, &total)
@@ -147,12 +148,12 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 			}
 			if n > MaxOffsetsBytes {
 				writeError(w, http.StatusRequestEntityTooLarge,
-					fmt.Sprintf("the offsets JSON is larger than %s", humanBytes(MaxOffsetsBytes)))
+					fmt.Sprintf("JSON-файл со смещениями больше %s", humanBytes(MaxOffsetsBytes)))
 				return
 			}
 			if total > MaxTotalUploadBytes {
 				writeError(w, http.StatusRequestEntityTooLarge,
-					fmt.Sprintf("the upload is larger than %s in total", humanBytes(MaxTotalUploadBytes)))
+					fmt.Sprintf("суммарный размер загрузки больше %s", humanBytes(MaxTotalUploadBytes)))
 				return
 			}
 			offsets, err = parseOffsets(payload.Bytes())
@@ -165,32 +166,33 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 		default:
 			part.Close()
 			writeError(w, http.StatusBadRequest,
-				`unexpected form field `+describeName(field)+
-					`; expected 'wavs' (2..5 WAV files) and 'offsets' (one JSON file)`)
+				`неожиданное поле формы `+describeName(field)+
+					`; нужны поля 'wavs' (2..5 WAV-файлов) и 'offsets' (один JSON-файл)`)
 			return
 		}
 	}
 
 	if offsetsAt == "" {
-		writeError(w, http.StatusBadRequest, "missing the offsets JSON file (field 'offsets')")
+		writeError(w, http.StatusBadRequest, "не найден JSON-файл со смещениями (поле 'offsets')")
 		return
 	}
 	if len(wavPaths) < MinWAVFiles {
 		writeError(w, http.StatusBadRequest,
-			fmt.Sprintf("expected %d..%d WAV files, got %d", MinWAVFiles, MaxWAVFiles, len(wavPaths)))
+			fmt.Sprintf("ожидалось %d..%d WAV-файлов, получено %d", MinWAVFiles, MaxWAVFiles, len(wavPaths)))
 		return
 	}
 	if len(offsets) != len(wavPaths) {
 		writeError(w, http.StatusBadRequest,
-			fmt.Sprintf("the offsets JSON holds %d values but %d WAV files were uploaded",
+			fmt.Sprintf("в JSON-файле со смещениями %d значений, но загружено %d WAV-файлов",
 				len(offsets), len(wavPaths)))
 		return
 	}
 
-	// paramsJSON records what the sniff already pinned down: the mix's
-	// sample rate. Cheap extra context for the job list, no authority.
+	// paramsJSON фиксирует то, что уже выяснила проверка заголовка:
+	// частоту дискретизации сведения. Дешёвый контекст для списка задач,
+	// наничего не влияет.
 	paramsJSON, err := json.Marshal(map[string]any{"sampleRate": rate})
-	if err != nil { // cannot happen for one uint32 field
+	if err != nil { // для одного поля uint32 невозможно
 		s.internalError(w, r, "encode params", err)
 		return
 	}
@@ -203,9 +205,9 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 
 	job, err := s.store.CreateJob(r.Context(), jobs.Kind, string(paramsJSON), inputs)
 	if err != nil {
-		// The storage layer re-validates the shape; whatever it rejects
-		// here means httpapi and storage disagree, which is a bug, not a
-		// user error.
+		// Слой хранилища перепроверяет форму; любой его отказ здесь значит,
+		// что httpapi и storage разошлись, — это ошибка программы, а не
+		// пользователя.
 		s.internalError(w, r, "create job", err)
 		return
 	}
@@ -219,11 +221,11 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// saveLimited streams one part to disk under the generated target name,
-// reading at most limit+1 bytes: the extra byte distinguishes "exactly at
-// the limit" from "over it" without buffering endless data, and the
-// caller turns it into a clean 413. When mem is non-nil the bytes are
-// mirrored there (offsets JSON validation without a re-read).
+// saveLimited потоково пишет одну часть на диск по сгенерированному
+// целевому имени, прочитав не больше limit+1 байт: лишний байт отличает
+// «ровно на пределе» от «за пределом» без буферизации бесконечных данных,
+// а вызывающий превращает это в чистый 413. Если mem не nil, байты
+// дублируются туда (проверка offsets JSON без повторного чтения).
 func saveLimited(part io.Reader, target string, limit int64, mem *bytes.Buffer, total *int64) (int64, error) {
 	file, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
@@ -237,9 +239,9 @@ func saveLimited(part io.Reader, target string, limit int64, mem *bytes.Buffer, 
 	n, copyErr := io.Copy(dst, io.LimitReader(part, limit+1))
 	*total += n
 
-	// Inputs must survive a crash before the database row claims them, so
-	// the file is synced while still open; on any failure the half-written
-	// file is removed and the whole directory goes with the request.
+	// Входы должны пережить падение процесса до того, как строка в БД их
+	// захватит, поэтому файл синхронизируется, пока открыт; при любом сбое
+	// недописанный файл удаляется, а вместе с запросом уходит весь каталог.
 	syncErr := file.Sync()
 	closeErr := file.Close()
 
@@ -257,76 +259,75 @@ func saveLimited(part io.Reader, target string, limit int64, mem *bytes.Buffer, 
 	return n, nil
 }
 
-// parseOffsets validates the offsets contract the coursework defines:
-// a JSON array of non-negative integers. Count matching against the WAV
-// files happens at the caller, where both counts are known.
+// parseOffsets проверяет контракт смещений из курсовой: JSON-массив
+// неотрицательных целых. Сверка количества с WAV-файлами делает
+// вызывающий, где известны оба числа.
 func parseOffsets(payload []byte) ([]int, error) {
 	if len(bytes.TrimSpace(payload)) == 0 {
-		return nil, errors.New("the offsets file is empty")
+		return nil, errors.New("файл со смещениями пуст")
 	}
 	dec := json.NewDecoder(bytes.NewReader(payload))
 
 	var offsets []int
 	if err := dec.Decode(&offsets); err != nil {
-		return nil, fmt.Errorf("the offsets file must be a JSON array of integers: %v", err)
+		return nil, fmt.Errorf("файл со смещениями должен быть JSON-массивом целых чисел: %v", err)
 	}
 	var extra json.RawMessage
 	if err := dec.Decode(&extra); err != nil {
 		if !errors.Is(err, io.EOF) {
-			return nil, fmt.Errorf("the offsets file must be a JSON array of integers: %v", err)
+			return nil, fmt.Errorf("файл со смещениями должен быть JSON-массивом целых чисел: %v", err)
 		}
 	} else {
-		return nil, errors.New("unexpected data after the offsets JSON array")
+		return nil, errors.New("данные после JSON-массива со смещениями")
 	}
 
 	for i, o := range offsets {
 		switch {
 		case o < 0:
-			return nil, fmt.Errorf("offset #%d is %d: offsets must be non-negative whole sample counts", i, o)
+			return nil, fmt.Errorf("смещение #%d равно %d: смещения должны быть неотрицательными целыми отсчётами", i, o)
 		case o >= audio.MaxMixFrames:
-			return nil, fmt.Errorf("offset #%d (%d) is above the %d sample limit", i, o, audio.MaxMixFrames)
+			return nil, fmt.Errorf("смещение #%d (%d) превышает предел %d отсчётов", i, o, audio.MaxMixFrames)
 		}
 	}
 	return offsets, nil
 }
 
-// bodyFailure maps a read failure from the request body stream onto the
-// honest status: the MaxBytesReader refusal is a 413 about size, while a
-// body that simply ended mid-stream (client disconnect, proxy cutting a
-// corner) is a malformed request, not a large one.
+// bodyFailure честно разбирает сбой чтения тела запроса: отказ
+// MaxBytesReader — это 413 про размер, а тело, оборвавшееся на середине
+// (ушёл клиент, прокси срезал угол), — это испорченный запрос, а не
+// большой.
 func bodyFailure(w http.ResponseWriter, err error) bool {
 	switch {
 	case strings.Contains(err.Error(), "request body too large"):
-		// Go 1.19 reports the MaxBytesReader refusal as this plain text
-		// (later releases wrap a typed error carrying the same message),
-		// and multipart readers may hand it up wrapped, so a message
-		// check keeps working across toolchains.
+		// Go 1.19 сообщает об отказе MaxBytesReader этой текстовой строкой
+		// (позднее оборачивает типизированную ошибку с тем же текстом), а
+		// multipart-читатели могут передать её обёрнутой, поэтому проверка
+		// текста работает на любых инструментальных цепочках.
 		writeError(w, http.StatusRequestEntityTooLarge,
-			humanBytes(MaxRequestBodyBytes)+" is the largest request body accepted")
+			humanBytes(MaxRequestBodyBytes)+" — максимально допустимый размер тела запроса")
 	case errors.Is(err, io.ErrUnexpectedEOF):
-		writeError(w, http.StatusBadRequest, "the connection ended in the middle of the upload")
+		writeError(w, http.StatusBadRequest, "соединение оборвалось посреди загрузки")
 	default:
 		return false
 	}
 	return true
 }
 
-// describeName makes a user-supplied name or field safe and short for an
-// error message: backslash-separated names ("C:\sounds\a.wav") would
-// otherwise carry path noise, and a megabyte-long filename would drown
-// the message.
+// describeName делает пользовательское имя или поле безопасным и коротким
+// для сообщения об ошибке: имена с обратными слешами ("C:\sounds\a.wav")
+// иначе тащили бы шум пути, а мегабайтное имя утопило бы сообщение.
 func describeName(name string) string {
 	name = filepath.Base(filepath.ToSlash(name))
 	if len(name) > 64 {
 		name = name[:61] + "..."
 	}
 	if name == "" || name == "." || name == "/" {
-		return "(unnamed)"
+		return "(без имени)"
 	}
 	return name
 }
 
-// humanBytes renders a limit the way the message should read it.
+// humanBytes показывает лимит так, как его должен прочесть текст сообщения.
 func humanBytes(n int64) string {
 	const mib = int64(1) << 20
 	if n%mib == 0 {

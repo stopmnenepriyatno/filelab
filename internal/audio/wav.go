@@ -19,28 +19,29 @@ func ReadWAV(r io.Reader) (*WAV, error) {
 		return nil, err
 	}
 	if len(data) > MaxWAVBytes {
-		return nil, fmt.Errorf("WAV is larger than %d bytes", MaxWAVBytes)
+		return nil, fmt.Errorf("WAV-файл больше %d байт", MaxWAVBytes)
 	}
 
 	if len(data) < 12 || string(data[0:4]) != "RIFF" ||
 		string(data[8:12]) != "WAVE" {
-		return nil, errors.New("invalid WAV/RIFF header")
+		return nil, errors.New("неверный заголовок WAV/RIFF")
 	}
 
-	// RIFF size counts everything after the 8-byte tag and has to describe this
-	// file exactly: smaller is a truncated file or foreign bytes appended after
-	// the RIFF chunk (ID3 tags, sector padding), larger is missing data, and the
-	// 0xFFFFFFFF placeholder some streaming writers leave behind is refused too.
-	// shortcut: files padded past the RIFF chunk are rejected; switch this to
-	// ">" (ignore trailing bytes) only if real uploads turn out to carry them.
+	// Размер RIFF считает всё после 8-байтовой метки и обязан описывать именно
+	// этот файл: меньший — обрезанный файл или чужие байты после чанка RIFF
+	// (ID3-теги, выравнивание секторами), больший — недостающие данные, и
+	// заполнитель 0xFFFFFFFF от потоковых писателей тоже отвергается.
+	// Укороченный путь: файлы с хвостом за чанком RIFF отвергаются; заменим
+	// это на ">" (игнорировать хвостовые байты), только если реальные загрузки
+	// начнут их приносить.
 	riffSize := binary.LittleEndian.Uint32(data[4:8])
 	if uint64(riffSize) != uint64(len(data))-8 {
 		return nil, fmt.Errorf(
-			"RIFF size %d does not match the %d byte file", riffSize, len(data))
+			"размер RIFF %d не совпадает с файлом из %d байт", riffSize, len(data))
 	}
 
-	// Chunks are read inside the RIFF chunk only; nothing outside it belongs
-	// to the file, so riffEnd is where parsing stops.
+	// Чанки читаются только внутри чанка RIFF; снаружи ему ничего не
+	// принадлежит, поэтому на riffEnd разбор и останавливается.
 	riffEnd := 8 + int(riffSize)
 
 	var sampleRate uint32
@@ -58,18 +59,18 @@ func ReadWAV(r io.Reader) (*WAV, error) {
 
 		if uint64(chunkSize) > uint64(riffEnd-body) {
 			return nil, fmt.Errorf(
-				"%s chunk size %d reaches past the RIFF chunk", chunkID, chunkSize)
+				"размер чанка %s (%d) выходит за пределы чанка RIFF", chunkID, chunkSize)
 		}
 
 		chunk := data[body : body+int(chunkSize)]
 
 		pos = body + int(chunkSize)
 		if chunkSize%2 != 0 {
-			// Chunks are word aligned, so an odd sized chunk must be followed by
-			// a pad byte that is still inside the RIFF chunk.
+			// Чанки выровнены по словам, поэтому за чанком нечётного размера
+			// обязан идти байт-выравнивания, всё ещё внутри чанка RIFF.
 			if pos >= riffEnd {
 				return nil, fmt.Errorf(
-					"%s chunk of odd size %d has no pad byte", chunkID, chunkSize)
+					"у чанка %s нечётного размера %d нет байта-выравнивания", chunkID, chunkSize)
 			}
 			pos++
 		}
@@ -77,10 +78,10 @@ func ReadWAV(r io.Reader) (*WAV, error) {
 		switch chunkID {
 		case "fmt ":
 			if foundFmt {
-				return nil, errors.New("duplicate fmt chunk")
+				return nil, errors.New("повторяющийся чанк fmt")
 			}
 			if chunkSize < 16 {
-				return nil, errors.New("invalid WAV fmt chunk")
+				return nil, errors.New("неверный чанк fmt WAV-файла")
 			}
 			audioFormat = binary.LittleEndian.Uint16(chunk[0:2])
 			channels = binary.LittleEndian.Uint16(chunk[2:4])
@@ -90,45 +91,45 @@ func ReadWAV(r io.Reader) (*WAV, error) {
 
 		case "data":
 			if foundData {
-				return nil, errors.New("duplicate data chunk")
+				return nil, errors.New("повторяющийся чанк data")
 			}
 			pcmData = chunk
 			foundData = true
 		}
 	}
 
-	// A well formed RIFF chunk is a sequence of chunks that fills it exactly.
-	// Anything left between the last chunk and the end of the RIFF chunk means
-	// the sizes disagree, so the file is refused instead of silently skipping
-	// those bytes.
+	// Правильно оформленный чанк RIFF — это последовательность чанков, ровно
+	// его заполняющая. Остаток между последним чанком и концом RIFF означает
+	// рассогласование размеров, поэтому файл отвергается вместо молчаливого
+	// пропуска этих байтов.
 	if pos != riffEnd {
 		return nil, fmt.Errorf(
-			"%d bytes inside the RIFF chunk follow the last chunk", riffEnd-pos)
+			"%d байт внутри чанка RIFF идут после последнего чанка", riffEnd-pos)
 	}
 
 	if !foundFmt || !foundData {
-		return nil, errors.New("WAV must contain fmt and data chunks")
+		return nil, errors.New("WAV-файл должен содержать чанки fmt и data")
 	}
 	if audioFormat != 1 {
-		return nil, errors.New("only PCM WAV is supported")
+		return nil, errors.New("поддерживается только PCM WAV")
 	}
 	if channels != 1 {
-		return nil, errors.New("only mono WAV is supported")
+		return nil, errors.New("поддерживаются только монофонические WAV")
 	}
 	if bitsPerSample != 16 {
-		return nil, errors.New("only 16-bit WAV is supported")
+		return nil, errors.New("поддерживаются только 16-битные WAV")
 	}
 	if sampleRate == 0 || sampleRate > MaxSampleRate {
 		return nil, fmt.Errorf(
-			"invalid sample rate %d Hz, the limit is %d Hz",
+			"недопустимая частота дискретизации %d Гц, предел — %d Гц",
 			sampleRate, MaxSampleRate)
 	}
 	if len(pcmData)%2 != 0 {
-		return nil, errors.New("invalid PCM data length")
+		return nil, errors.New("неверная длина PCM-данных")
 	}
 	if frames := len(pcmData) / 2; frames > MaxMixFrames {
 		return nil, fmt.Errorf(
-			"WAV holds %d samples, the limit is %d",
+			"WAV-файл содержит %d отсчётов, предел — %d",
 			frames, MaxMixFrames)
 	}
 
@@ -145,12 +146,12 @@ func ReadWAV(r io.Reader) (*WAV, error) {
 
 func WriteWAV(w io.Writer, wav *WAV) error {
 	if wav == nil || wav.SampleRate == 0 || wav.SampleRate > MaxSampleRate {
-		return errors.New("invalid WAV data")
+		return errors.New("неверные данные WAV")
 	}
-	// Keeps both size fields written below inside uint32.
+	// Держит оба поля размера, записанные ниже, внутри uint32.
 	if len(wav.Samples) > MaxMixFrames {
 		return fmt.Errorf(
-			"WAV holds %d samples, the limit is %d",
+			"WAV-файл содержит %d отсчётов, предел — %d",
 			len(wav.Samples), MaxMixFrames)
 	}
 
@@ -183,7 +184,7 @@ func WriteWAV(w io.Writer, wav *WAV) error {
 	out.Write(pcm.Bytes())
 
 	if _, err := io.Copy(w, &out); err != nil {
-		return fmt.Errorf("write WAV: %w", err)
+		return fmt.Errorf("запись WAV: %w", err)
 	}
 	return nil
 }

@@ -1,7 +1,8 @@
-// Package storage keeps jobs in SQLite: creation, retrieval, the FIFO claim
-// queue and crash recovery. All timestamps are UTC strings in TimeLayout,
-// which compares lexicographically in chronological order, so plain SQLite
-// string comparisons are enough to order jobs and to expire leases.
+// Пакет storage хранит задачи в SQLite: создание, чтение, очередь
+// захвата FIFO и восстановление после падения. Все времена — UTC-строки в
+// TimeLayout, который сравнивается лексикографически в хронологическом
+// порядке, поэтому обычных строковых сравнений SQLite достаточно и для
+// порядка задач, и для истечения аренд.
 package storage
 
 import (
@@ -21,30 +22,31 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 )
 
-// TimeLayout is RFC3339 with a mandatory 6-digit fractional part and a UTC
-// offset. The fixed width keeps "earlier/later" identical for these strings
-// and for the instants behind them.
+// TimeLayout — это RFC3339 с обязательной шестизначной дробной частью и
+// смещением UTC. Фиксированная ширина делает «раньше/позже» одинаковым и
+// для этих строк, и для стоящих за ними моментов.
 const TimeLayout = "2006-01-02T15:04:05.000000Z07:00"
 
-// ErrNotFound is returned by GetJob when the job id does not exist.
+// ErrNotFound возвращает GetJob, если id задачи не существует.
 var ErrNotFound = errors.New("storage: job not found")
 
 type Store struct {
 	db *sql.DB
 }
 
-// Open opens (creating it when needed) the SQLite database at path, applies
-// the embedded migrations and returns a ready store. The path may be a plain
-// file name or any URI the driver accepts (":memory:" included).
+// Open открывает (создавая при необходимости) базу SQLite по path,
+// применяет встроенные миграции и возвращает готовое хранилище. Путь может
+// быть простым именем файла или любым URI, который принимает драйвер
+// (включая ":memory:").
 func Open(path string) (*Store, error) {
 	db, err := sql.Open("sqlite3", uri(path))
 	if err != nil {
 		return nil, fmt.Errorf("storage: open %q: %w", path, err)
 	}
 
-	// One connection per process: every write is a short IMMEDIATE
-	// transaction and busy_timeout serialises the rest, so several processes
-	// share the file without read-to-write upgrade deadlocks.
+	// Одно соединение на процесс: каждая запись — короткая IMMEDIATE-
+	// транзакция, а busy_timeout сериализует остальное, поэтому несколько
+	// процессов делят файл без взаимных блокировок чтения-в записи.
 	db.SetMaxOpenConns(1)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -64,18 +66,18 @@ func Open(path string) (*Store, error) {
 
 func (s *Store) Close() error { return s.db.Close() }
 
-// DB hands the raw handle to higher layers (the jobs package) that run their
-// own statements; they must keep every transaction short.
+// DB отдаёт сырой handle слоям выше (пакету jobs), которые выполняют свои
+// запросы; они обязаны держать все транзакции короткими.
 func (s *Store) DB() *sql.DB { return s.db }
 
-// uri adds what the queue design relies on: WAL lets readers run beside the
-// single writer, busy_timeout makes a cross-process claim wait for the lock
-// instead of failing, _txlock=immediate takes the write lock up front so two
-// claims cannot deadlock on a read-to-write upgrade, and foreign_keys keeps
-// the job_inputs cascade alive.
+// uri добавляет то, на что рассчитывает конструкция очереди: WAL даёт
+// читателям работать рядом с единственным писателем, busy_timeout заставляет
+// межпроцессный захват ждать блокировку вместо отказа, _txlock=immediate
+// берёт писательский лок сразу, чтобы два захвата не deadlock'нулись на
+// повышении чтения до записи, а foreign_keys держит живым каскад job_inputs.
 func uri(path string) string {
-	// The mattn driver takes one named parameter per pragma, not a generic
-	// _pragma= list.
+	// Драйвер mattn принимает по одному именованному параметру на pragma, а
+	// не общий список _pragma=.
 	const options = "_busy_timeout=10000&_journal_mode=WAL&_foreign_keys=1&_txlock=immediate"
 	switch {
 	case strings.HasPrefix(path, "file:"):
@@ -84,18 +86,18 @@ func uri(path string) string {
 		}
 		return path + "?" + options
 	case path == ":memory:":
-		// A plain ":memory:" handle gives every connection its own database,
-		// which breaks sharing; the shared-cache file URI does not.
+		// Обычный handle ":memory:" даёт каждому соединению собственную базу,
+		// что ломает разделение; shared-cache file URI — нет.
 		return "file:filelab-memory?mode=memory&cache=shared&" + options
 	default:
 		return "file:" + path + "?" + options
 	}
 }
 
-// isBusy reports whether err is SQLite refusing to run because another
-// writer holds the lock even after busy_timeout. The driver does not export
-// a sentinel for it, so the message is inspected; callers treat busy as
-// transient, never as job failure.
+// isBusy определяет, что SQLite отказался выполнять из-за блокировки у
+// другого писателя даже после busy_timeout. Драйвер не экспортирует для
+// это сентинел, поэтому проверяется текст; вызывающие считают busy
+// временной ошибкой, но точно не падением задачи.
 func isBusy(err error) bool {
 	if err == nil {
 		return false
@@ -105,8 +107,8 @@ func isBusy(err error) bool {
 		strings.Contains(msg, "SQLITE_BUSY")
 }
 
-// retryBusy runs op up to 3 times, sleeping briefly between attempts, while
-// it fails with a lock error and the context is still alive.
+// retryBusy выполняет op до 3 раз с короткими паузами, пока ошибка — это
+// блокировка и контекст ещё жив.
 func retryBusy(ctx context.Context, op func() error) error {
 	var err error
 	for attempt := 0; attempt < 3; attempt++ {
@@ -127,8 +129,9 @@ func retryBusy(ctx context.Context, op func() error) error {
 	return err
 }
 
-// applyMigrations creates schema_migrations and applies every embedded .sql
-// file whose number is not recorded yet, one file per transaction.
+// applyMigrations создаёт schema_migrations и применяет каждый встроенный
+// .sql-файл, номера которого ещё не записаны, по одному файлу на
+// транзакцию.
 func applyMigrations(ctx context.Context, db *sql.DB) error {
 	if _, err := db.ExecContext(ctx,
 		`CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -178,20 +181,20 @@ func applyMigrations(ctx context.Context, db *sql.DB) error {
 		}
 
 		err = inTx(ctx, db, func(tx *sql.Tx) error {
-			// The applied-set read above happens before the write lock is
-			// held, so an API and a worker opening a brand-new database at
-			// the same moment can both reach this point. The transaction is
-			// IMMEDIATE, so a concurrent apply has either committed before
-			// we took the lock (the re-check below sees it and skips) or is
-			// blocked until we commit: the same file can never be executed
-			// twice into "table already exists".
+			// Чтение набора применённых выше происходит до захвата писательского
+			// лока, поэтому API и worker, одновременно открывающие новую базу,
+			// могут оба дойти до этого места. Транзакция IMMEDIATE, поэтому
+			// конкурентное применение либо закоммитилось до нашего лока (повторная
+			// проверка ниже это увидит и пропустит), либо ждёт нашего коммита:
+			// один и тот же файл никогда не выполнится дважды до "table already
+			// exists".
 			var seen int
 			if err := tx.QueryRowContext(ctx,
 				`SELECT COUNT(*) FROM schema_migrations WHERE version = ?`, version).Scan(&seen); err != nil {
 				return fmt.Errorf("recheck %s: %w", name, err)
 			}
 			if seen > 0 {
-				return nil // committed by the winner of the race while we waited
+				return nil // пока мы ждали, победитель гонки уже всё закоммитил
 			}
 			if _, err := tx.ExecContext(ctx, string(payload)); err != nil {
 				return fmt.Errorf("exec %s: %w", name, err)
@@ -210,8 +213,8 @@ func applyMigrations(ctx context.Context, db *sql.DB) error {
 	return nil
 }
 
-// versionOf extracts the numeric prefix of "0001_init.sql". A file without
-// one is a packaging mistake, not user input, so it is a hard error.
+// versionOf вынимает числовой префикс из "0001_init.sql". Файл без него —
+// ошибка сборки, а не пользовательский ввод, поэтому это жёсткая ошибка.
 func versionOf(name string) (int, error) {
 	base := path.Base(name)
 	digits := base
@@ -231,9 +234,9 @@ func versionOf(name string) (int, error) {
 	return version, nil
 }
 
-// inTx runs fn inside one IMMEDIATE transaction (the connection is opened
-// with _txlock=immediate) and retries the whole transaction while SQLite
-// reports a lock.
+// inTx выполняет fn внутри одной IMMEDIATE-транзакции (соединение открыто с
+// _txlock=immediate) и повторяет транзакцию целиком, пока SQLite сообщает о
+// блокировке.
 func inTx(ctx context.Context, db *sql.DB, fn func(tx *sql.Tx) error) error {
 	return retryBusy(ctx, func() error {
 		tx, err := db.BeginTx(ctx, nil)
@@ -257,7 +260,8 @@ func inTx(ctx context.Context, db *sql.DB, fn func(tx *sql.Tx) error) error {
 	})
 }
 
-// execOnce runs a single statement, retrying while SQLite reports a lock.
+// execOnce выполняет один запрос, повторяя, пока SQLite сообщает о
+// блокировке.
 func (s *Store) execOnce(ctx context.Context, query string, args ...any) (sql.Result, error) {
 	var result sql.Result
 	err := retryBusy(ctx, func() error {
@@ -268,13 +272,14 @@ func (s *Store) execOnce(ctx context.Context, query string, args ...any) (sql.Re
 	return result, err
 }
 
-// queryRowOnce runs a single-row query, retrying while SQLite reports a lock.
+// queryRowOnce выполняет запрос на одну строку, повторяя, пока SQLite
+// сообщает о блокировке.
 func (s *Store) queryRowOnce(ctx context.Context, query string, args ...any) *sql.Row {
-	// Row has no retry of its own: wrap the scan in a small helper at the
-	// call site instead. This variant is good enough for the reads here
-	// because readers never block on the writer for long with WAL.
+	// У Row нет собственного повтора: оберните scan маленьким хелпером в
+	// месте вызова. Для чтений здесь этого достаточно, потому что с WAL
+	// читатели не блокируются надолго.
 	return s.db.QueryRowContext(ctx, query, args...)
 }
 
-// utc renders t as a UTC string in TimeLayout.
+// utc показывает t как UTC-строку в TimeLayout.
 func utc(t time.Time) string { return t.UTC().Format(TimeLayout) }

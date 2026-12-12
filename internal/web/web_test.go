@@ -6,12 +6,13 @@ import (
 	"testing"
 )
 
-// TestPageLogicSmoke executes the real app.js against a fake DOM
-// (testdata/check.mjs) and asserts the table rows, detail panel and error
-// box paint correctly. It exists because Go tests never touch the page
-// logic, and a silent render crash once made the job list invisible in
-// the browser while every Go test stayed green. Skipped where node is not
-// installed (the VPS, for example) — the check is a developer-side net.
+// TestPageLogicSmoke выполняет настоящий app.js на фейковом DOM
+// (testdata/check.mjs) и проверяет, что строки таблицы, панель
+// подробности и блок ошибки отрисованы верно. Он существует потому, что
+// Go-тесты никогда не касаются логики страницы, а однажды молчаливый сбой
+// отрисовки сделал список задач невидимым в браузере, когда все Go-тесты
+// оставались зелёными. Пропускается там, где нет node (например, на VPS),
+// — проверка является страховкой на стороне разработчика.
 func TestPageLogicSmoke(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {

@@ -1,7 +1,7 @@
-// Package web embeds the single-page browser UI (plain HTML/CSS/JS, no
-// frontend framework, no build step) and serves it through http.FileServer
-// over an embedded FS: the deployed binary carries its own UI, and the
-// page talks to the JSON API only.
+// Пакет web встраивает одностраничный браузерный интерфейс (чистые
+// HTML/CSS/JS, без фреймворка и сборки) и раздаёт его через
+// http.FileServer поверх встраиваемой FS: развёрнутый бинарник возит
+// собственный интерфейс, а страница общается только с JSON API.
 package web
 
 import (
@@ -13,14 +13,16 @@ import (
 //go:embed index.html style.css app.js
 var assets embed.FS
 
-// Handler serves index.html (at /), style.css and app.js. Unknown paths
-// 404 without a directory listing; fs.FS forbids traversal by construction.
+// Handler отдаёт index.html (на /), style.css и app.js.
+// Неизвестные пути отвечают 404 без листинга каталога: fs.FS по самой
+// своей конструкции запрещает выход за его пределы.
 //
-// Cache validation is forced: the assets live inside the binary, so a
-// re-deploy must show up without the user pressing reload twice.
+// Проверка кэша принудительная: ресурсы лежат внутри бинарника, поэтому
+// перезапуск развёртывания должен проявляться без двойного нажатия
+// перезагрузки браузером.
 func Handler() http.Handler {
 	sub, err := fs.Sub(assets, ".")
-	if err != nil { // embed paths are compile-time constants
+	if err != nil { // пути embed — константы времени компиляции
 		panic("web: embedded assets missing: " + err.Error())
 	}
 	files := http.FileServer(http.FS(sub))

@@ -10,31 +10,32 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 )
 
-// TestClaimJobRetryAfterBusyCommit models the transaction retry that
-// inTx performs: a plain SQLITE_BUSY can surface as late as COMMIT, so
-// the first attempt may pick job A, mark it running and still be rolled
-// back. The retry must publish only what the committing attempt actually
-// claimed — a stale id from the rolled-back attempt would hand the runner
-// a job it never claimed (here: the other worker "thief" owns it).
+// TestClaimJobRetryAfterBusyCommit моделирует повтор транзакций,
+// который выполняет inTx: обычный SQLITE_BUSY может всплыть аж на COMMIT,
+// поэтому первая попытка может выбрать задачу A, пометить её running и всё
+// равно быть откаченной. Повтор обязан опубликовать только то, что
+// коммитящая попытка захватила на самом деле — устаревший id из
+// откаченной попытки отдал бы runner'у задачу, которую он никогда не
+// захватывал (здесь ею владеет другой worker "thief").
 //
-// The busy condition is produced deterministically: the database runs in
-// rollback-journal mode with busy_timeout=0 for the claimant, and a
-// separate reader connection holds a read transaction open across the
-// claimant's first two COMMITs (COMMIT needs EXCLUSIVE and fails at once
-// against the reader's SHARED lock). A second worker drains the queue in
-// the backoff window, so the third and final attempt claims nothing;
-// after the fix it returns (nil, nil), before the fix it returned the
-// first attempt's job id.
+// Занятость создаётся детерминированно: база работает в режиме
+// rollback-journal с busy_timeout=0 у захватывающего, а отдельное
+// соединение-читатель держит открытую транзакцию чтения через первые две
+// попытки COMMIT захватывающего (COMMIT требует EXCLUSIVE и немедленно
+// падает против SHARED-лока читателя). Второй worker за окно паузы
+// вычерпывает всю очередь, поэтому третья, последняя попытка ничего не
+// захватывает; после исправления она возвращает (nil, nil), до
+// исправления возвращала id задачи первой попытки.
 func TestClaimJobRetryAfterBusyCommit(t *testing.T) {
 	const claimant = "retry-worker"
 	const thief = "thief-worker"
 
 	path := filepath.Join(t.TempDir(), "busy-retry.db")
 
-	// Schema (and seed data) through the regular store, then close it:
-	// the claimant handle converts the file to rollback-journal mode on
-	// its first connect, where a COMMIT can genuinely answer SQLITE_BUSY
-	// against a reader.
+	// Схема (и тестовые данные) через обычное хранилище, затем закрытие:
+	// соединение-захватывающий переводит файл в режим rollback-journal при
+	// первом подключении, где COMMIT против читателя действительно может
+	// ответить SQLITE_BUSY.
 	base, err := Open(path)
 	if err != nil {
 		t.Fatalf("open: %v", err)
@@ -50,14 +51,14 @@ func TestClaimJobRetryAfterBusyCommit(t *testing.T) {
 	}
 	base.Close()
 
-	// The claimant: IMMEDIATE transactions, busy_timeout=0 so a locked
-	// COMMIT fails immediately and inTx retries instead of waiting.
+	// Захватывающий: транзакции IMMEDIATE, busy_timeout=0, чтобы залоченный
+	// COMMIT падал сразу, и inTx повторял, а не ждал.
 	claimantDB := openRaw(t, path, "_journal_mode=DELETE&_busy_timeout=0&_txlock=immediate")
 	defer claimantDB.Close()
 	claimantStore := &Store{db: claimantDB}
 
-	// The reader: BEGIN + SELECT parks a SHARED read lock on the file;
-	// every COMMIT attempted while it is open fails with SQLITE_BUSY.
+	// Читатель: BEGIN + SELECT паркует на файле SHARED-лок чтения;
+	// каждый попытанный при открытом локе COMMIT падает с SQLITE_BUSY.
 	reader := openRaw(t, path, "_busy_timeout=0")
 	ctx := context.Background()
 	rtx, err := reader.BeginTx(ctx, nil)
@@ -71,11 +72,11 @@ func TestClaimJobRetryAfterBusyCommit(t *testing.T) {
 		t.Fatalf("reader select: %v", err)
 	}
 
-	// Release the read lock after 80 ms: the claimant's attempt schedule
-	// is backoff-bound (~t+2ms, ~t+42ms, ~t+122ms), so the release lands
-	// between attempt 2 (must still fail) and attempt 3 (must succeed).
-	// The sleep is a floor, never an early release, which keeps the test
-	// failure-tolerant under scheduler load.
+	// Отпустить лок чтения через 80 мс: расписание попыток захватывающего
+	// ограничено паузами (~t+2мс, ~t+42мс, ~t+122мс), поэтому освобождение
+	// попадает между попыткой 2 (обязана всё ещё падать) и попыткой 3
+	// (обязана удаться). Сон — это нижняя граница, никогда не досрочный
+	// отпуск, что делает тест нечувствительным к загрузке планировщика.
 	release := make(chan struct{})
 	go func() {
 		time.Sleep(80 * time.Millisecond)
@@ -94,8 +95,8 @@ func TestClaimJobRetryAfterBusyCommit(t *testing.T) {
 		claims <- claimResult{job, err}
 	}()
 
-	// Let attempts 1 and 2 burn out against the reader, then a second
-	// worker takes the whole queue: by attempt 3 nothing is queued.
+	// Дать попыткам 1 и 2 сгореть о читателя, после чего второй worker
+	// забирает всю очередь: к попытке 3 в очереди ничего не осталось.
 	time.Sleep(50 * time.Millisecond)
 	<-release
 	thiefDB := openRaw(t, path, "_busy_timeout=10000&_txlock=immediate")
@@ -109,10 +110,10 @@ func TestClaimJobRetryAfterBusyCommit(t *testing.T) {
 
 	res := <-claims
 	if res.err != nil {
-		// Tolerated degradation under heavy scheduler load: if the last
-		// attempt itself lost the lock, ClaimJob returns no job at all
-		// and no stale id can escape. Anything else than a busy failure
-		// is still a bug.
+		// Терпимая деградация при тяжёлой загрузке планировщика: если и
+		// последняя попытка проиграла конкуренцию за лок, ClaimJob вообще не
+		// возвращает задачу, и устаревший id наружу не вырвется. Всё, кроме отказа
+		// из-за занятости, по-прежнему ошибка.
 		if !isBusy(res.err) {
 			t.Fatalf("claim: unexpected error %v", res.err)
 		}
@@ -123,29 +124,29 @@ func TestClaimJobRetryAfterBusyCommit(t *testing.T) {
 		return
 	}
 	if res.job == nil {
-		// The scheduled shape: the final attempt claimed nothing.
+		// Запланированная форма: последняя попытка ничего не захватила.
 		return
 	}
-	// A returned job must have been claimed by THIS call. Getting the
-	// (rolled-back) first attempt's id — now owned by the thief — is the
-	// bug this test pins down.
+	// Возвращённая задача обязана быть захвачена именно этим вызовом.
+	// Получить id первой (откаченной) попытки — теперь принадлежащий
+	// thief — это тот баг, который тест и фиксирует.
 	if res.job.WorkerID != claimant || res.job.State != StateRunning {
 		t.Fatalf("claim returned job %s as %s/%s, but this call never committed a claim"+
 			" (stale id from a rolled-back attempt)", res.job.ID, res.job.State, res.job.WorkerID)
 	}
 }
 
-// openRaw opens a handle with an explicit driver configuration; tests use
-// it to step outside the production pragmas (WAL, long busy_timeout) and
-// provoke lock conditions deterministically.
+// openRaw открывает соединение с явной конфигурацией драйвера; тесты
+// используют его, чтобы выйти за производственные pragma (WAL, большой
+// busy_timeout) и детерминированно спровоцировать условия блокировки.
 func openRaw(t *testing.T, path, options string) *sql.DB {
 	t.Helper()
 	db, err := sql.Open("sqlite3", "file:"+path+"?"+options)
 	if err != nil {
 		t.Fatalf("open raw %q: %v", options, err)
 	}
-	// One connection so "this connection holds the lock" is a fact about
-	// the whole handle, not about one connection out of a pool.
+	// Одно соединение, чтобы «этот лок держится» было фактом о
+	// соединении целиком, а не об одном соединении из пула.
 	db.SetMaxOpenConns(1)
 	if err := db.Ping(); err != nil {
 		db.Close()

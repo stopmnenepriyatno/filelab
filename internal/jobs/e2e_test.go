@@ -13,12 +13,12 @@ import (
 	"filelab/internal/storage"
 )
 
-// TestWorkerBinaryFullTopic11Run is the end-to-end check of this stage:
-// the freshly compiled cmd/worker binary, started exactly the way systemd
-// will start it, picks queued jobs out of a SQLite file written by the
-// storage layer and produces mix.wav and report.json for the topic-11
-// control case plus one broken job that must fail without breaking the
-// good one.
+// TestWorkerBinaryFullTopic11Run — сквозная проверка этого этапа: заново
+// собранный бинарник cmd/worker, запущенный ровно так, как его запустит
+// systemd, забирает queued-задачи из файла SQLite, записанного слоем
+// storage, и производит mix.wav и report.json для контрольного случая
+// темы 11 плюс одну сломанную задачу, которая обязана упасть, не сломав
+// хорошую.
 func TestWorkerBinaryFullTopic11Run(t *testing.T) {
 	binary := buildWorker(t)
 
@@ -44,8 +44,9 @@ func TestWorkerBinaryFullTopic11Run(t *testing.T) {
 		t.Fatalf("CreateJob good: %v", err)
 	}
 
-	// A job whose first input does not exist: the real child process must
-	// report the audio module's error, and the worker must record it.
+	// Задача, у которой первый вход не существует: настоящий дочерний
+	// процесс обязан сообщить об ошибке модуля audio, а worker — записать
+	// её.
 	bad, err := store.CreateJob(ctx, Kind, `{}`, []storage.Input{
 		{Role: storage.RoleWAV, Path: filepath.Join(dir, "missing-one.wav")},
 		{Role: storage.RoleWAV, Path: filepath.Join(dir, "missing-two.wav")},
@@ -78,7 +79,7 @@ func TestWorkerBinaryFullTopic11Run(t *testing.T) {
 			gotGood.State, gotGood.ErrorCode, gotGood.ErrorMessage)
 	}
 
-	// Verify the produced files the way the web layer will serve them.
+	// Проверяем созданные файлы так, как их будет отдавать веб-слой.
 	file, err := os.Open(gotGood.Result.WAVPath)
 	if err != nil {
 		t.Fatalf("open mix.wav: %v", err)
@@ -129,7 +130,7 @@ func TestWorkerBinaryFullTopic11Run(t *testing.T) {
 	if gotBad.ErrorMessage == "" {
 		t.Fatal("failed job stored no message")
 	}
-	// The failed job must not advertise results it does not have.
+	// Неудачная задача не должна предлагать результаты, которых у неё нет.
 	if gotBad.Result != nil {
 		t.Fatalf("failed job carries a result: %+v", gotBad.Result)
 	}
@@ -143,9 +144,10 @@ func TestWorkerBinaryFullTopic11Run(t *testing.T) {
 	}
 }
 
-// TestWorkerBinarySurvivesRestart checks the other half of the queue
-// promise: a worker started over an existing queue drains it, and a second
-// worker over an empty queue simply confirms idleness and exits.
+// TestWorkerBinarySurvivesRestart проверяет вторую половину обещания
+// очереди: worker, запущенный поверх существующей очереди, вычерпывает её,
+// а второй worker поверх пустой очереди просто подтверждает праздность и
+// выходит.
 func TestWorkerBinarySurvivesRestart(t *testing.T) {
 	binary := buildWorker(t)
 
@@ -160,7 +162,8 @@ func TestWorkerBinarySurvivesRestart(t *testing.T) {
 	defer store.Close()
 	ctx := context.Background()
 
-	// Run one job, then restart the worker: nothing may linger or re-run.
+	// Выполнить одну задачу, затем перезапустить worker: ничего не должно
+	// задержаться или выполниться повторно.
 	fixtures := fixturesDir(t)
 	job, err := store.CreateJob(ctx, Kind, `{}`, []storage.Input{
 		{Role: storage.RoleWAV, Path: filepath.Join(fixtures, "a.wav")},
@@ -181,7 +184,7 @@ func TestWorkerBinarySurvivesRestart(t *testing.T) {
 		t.Fatalf("job = %s/%s, want succeeded", first.State, first.ErrorCode)
 	}
 
-	runWorker(t, binary, dbPath, dataDir) // restart over an empty queue
+	runWorker(t, binary, dbPath, dataDir) // перезапуск поверх пустой очереди
 
 	second, err := store.GetJob(ctx, job.ID)
 	if err != nil {
@@ -192,9 +195,10 @@ func TestWorkerBinarySurvivesRestart(t *testing.T) {
 	}
 }
 
-// buildWorker compiles cmd/worker into the test temporary directory. The
-// Go toolchain is part of running the test suite at all, so a missing one
-// is only skipped when really absent (e.g. vendored offline builds).
+// buildWorker собирает cmd/worker во временный каталог теста. Инструмент
+// Go — часть прогона тестовой сюиты в принципе, поэтому отсутствие
+// отмечается только когда его действительно нет (например, vendored
+// офлайн-сборки).
 func buildWorker(t *testing.T) string {
 	t.Helper()
 

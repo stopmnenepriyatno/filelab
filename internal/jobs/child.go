@@ -9,15 +9,15 @@ import (
 	"filelab/internal/storage"
 )
 
-// ChildRun is the whole body of the child process: it reloads the job from
-// the database, performs the mix and leaves the results in dataDir. On
-// failure it stores the message in the job directory's ChildReportName so
-// the parent worker can record it in the database; the message is written
-// to stderr as well for the system log.
+// ChildRun — всё тело дочернего процесса: он заново читает задачу из базы
+// данных, выполняет сведение и оставляет результаты в dataDir. При отказе
+// сообщение сохраняется в ChildReportName каталога задачи, чтобы
+// родитель-worker записал его в базу; то же сообщение пишется в stderr для
+// системного журнала.
 //
-// The child never changes the job state itself. The parent, which owns the
-// claim and the lease, is the only writer of job transitions; that keeps a
-// killed or corrupted child from marking its own job in any way.
+// Дочерний процесс никогда сам не меняет состояние задачи. Родитель,
+// владеющий захватом и арендой, — единственный писатель переходов задачи;
+// так убитый или повреждённый потомок не может никак пометить свою задачу.
 func ChildRun(ctx context.Context, store *storage.Store, jobID, dataDir string) error {
 	err := run(ctx, store, jobID, dataDir)
 	if err != nil {
@@ -28,7 +28,7 @@ func ChildRun(ctx context.Context, store *storage.Store, jobID, dataDir string) 
 
 func run(ctx context.Context, store *storage.Store, jobID, dataDir string) error {
 	if jobID == "" {
-		return fmt.Errorf("jobs: child: no job id")
+		return fmt.Errorf("jobs: дочерний процесс: не указан id задачи")
 	}
 
 	job, err := store.GetJob(ctx, jobID)
@@ -36,13 +36,13 @@ func run(ctx context.Context, store *storage.Store, jobID, dataDir string) error
 		return fmt.Errorf("jobs: child: %w", err)
 	}
 	if job.Kind != Kind {
-		return fmt.Errorf("jobs: child: unknown job kind %q", job.Kind)
+		return fmt.Errorf("jobs: дочерний процесс: неизвестный род задачи %q", job.Kind)
 	}
-	// Only a claimed job may be mixed: the claim carries the worker and the
-	// lease, and a child started for any other state would write results
-	// nobody had committed to.
+	// Свести можно только захваченную задачу: захват несёт worker и аренду,
+	// а потомок, запущенный для любого другого состояния, записал бы
+	// результаты, которые никто не коммитил.
 	if job.State != storage.StateRunning {
-		return fmt.Errorf("jobs: child: job %s is %s, expected running", job.ID, job.State)
+		return fmt.Errorf("jobs: дочерний процесс: задача %s в состоянии %s, ожидалось running", job.ID, job.State)
 	}
 
 	if _, _, err := RunMix(job, dataDir); err != nil {
@@ -51,8 +51,8 @@ func run(ctx context.Context, store *storage.Store, jobID, dataDir string) error
 	return nil
 }
 
-// writeChildReport stores at most maxChildReport bytes of the failure so a
-// runaway message cannot grow without bound inside the job directory.
+// writeChildReport сохраняет не больше maxChildReport байт отказа, чтобы
+// неостановимое сообщение не росло в каталоге задачи без предела.
 const maxChildReport = 4096
 
 func writeChildReport(dataDir string, cause error) {
@@ -66,6 +66,7 @@ func writeChildReport(dataDir string, cause error) {
 	if len(message) > maxChildReport {
 		message = message[:maxChildReport]
 	}
-	// Best effort: the parent also falls back to the captured stderr.
+	// По мере возможностей: родитель также откатывается к перехваченному
+	// stderr.
 	_ = os.WriteFile(filepath.Join(dataDir, ChildReportName), []byte(message), 0o644)
 }

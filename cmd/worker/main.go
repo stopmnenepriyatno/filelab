@@ -1,10 +1,11 @@
-// Command worker is the long-running mixer of the FileLab architecture: it
-// pulls queued jobs out of SQLite independently of the HTTP server and
-// gives every job its own child process (its own binary restarted with
-// -child, so a crashing mix can never take the worker down).
+// Программа worker — сводитель FileLab: она независимо от HTTP-сервера
+// забирает задачи из SQLite и даёт каждой задаче собственный дочерний
+// процесс (тот же бинарник, перезапущенный с -child, поэтому упавшее
+// сведение не может уронить worker).
 //
-// The same executable is the child handler: -child runs one job and exits,
-// which is why HandlerPath defaults to the worker's own path.
+// Тот же исполняемый файл является и обработчиком-потомком: -child
+// выполняет одну задачу и завершается, поэтому HandlerPath по умолчанию
+// равен пути самого worker.
 package main
 
 import (
@@ -70,23 +71,23 @@ func main() {
 	}
 }
 
-// runChild is the -child mode body: mix one already-claimed job, report the
-// outcome through exit code and the child report file, and never touch the
-// job state — the parent worker owns the claim.
+// runChild — тело режима -child: свести уже захваченную задачу, сообщить
+// о результате кодом выхода и файлом отчёта потомка и никогда не трогать
+// состояние задачи — захват принадлежит родителю.
 func runChild(dbPath, dataDir, jobID string, logger *log.Logger) int {
 	store, err := storage.Open(dbPath)
 	if err != nil {
 		logger.Printf("child: open database: %v", err)
-		return 2 // distinct from a processing failure (1)
+		return 2 // отличается от кода ошибки обработки (1)
 	}
 	defer store.Close()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Hour)
 	defer cancel()
 
-	// The timeout is generous on purpose: the parent already enforces the
-	// real per-job deadline, this only guards against an orphan that
-	// outlived its parent being stuck forever.
+	// Тайм-аут намеренно щедрый: реальный дедлайн задачи уже контролирует
+	// родитель, а этот лишь страхует от сироты, который пережил родителя и
+	// завис навечно.
 	if err := jobs.ChildRun(ctx, store, jobID, dataDir); err != nil {
 		logger.Printf("child: %v", err)
 		return 1
@@ -142,7 +143,7 @@ func runWorker(opt workerOptions) error {
 
 	err = runner.Run(ctx)
 	if errors.Is(err, context.Canceled) {
-		return nil // stopped by signal: normal shutdown
+		return nil // остановлен сигналом: штатное завершение
 	}
 	return err
 }

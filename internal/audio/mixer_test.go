@@ -94,9 +94,9 @@ func TestMixAcceptsTwoAndFiveTracks(t *testing.T) {
 	}
 }
 
-// Clamping after every track instead of once after summing all of them would
-// turn this into 32767-20000 = 12767, which is what the course work asks to
-// demonstrate.
+// Если ограничивать значения после каждой дорожки вместо одного
+// ограничения после суммирования всех дорожек, здесь получилось бы
+// 32767-20000 = 12767 — именно это и просит показать курсовая.
 func TestMixClipsOnlyAfterSummingAllTracks(t *testing.T) {
 	tracks := []Track{
 		{Name: "a.wav", Samples: []int16{20000}},

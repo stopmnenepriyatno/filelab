@@ -1,7 +1,7 @@
--- Initial schema for FileLab jobs.
--- All timestamps are UTC strings in layout "2006-01-02T15:04:05.000000Z07:00"
--- (fixed 6-digit fraction), so lexicographic order equals chronological order
--- and SQLite can compare them directly.
+-- Начальная схема задач FileLab.
+-- Все времена — UTC-строки в формате "2006-01-02T15:04:05.000000Z07:00"
+-- (фиксированная дробная часть из 6 цифр), поэтому лексикографический
+-- порядок совпадает с хронологическим и SQLite сравнивает их напрямую.
 
 CREATE TABLE jobs (
     id                  TEXT PRIMARY KEY,
@@ -28,5 +28,5 @@ CREATE TABLE job_inputs (
     PRIMARY KEY (job_id, position)
 );
 
--- The queue claim scans jobs by state in creation order.
+-- Захват задачи очереди сканирует jobs по состоянию в порядке создания.
 CREATE INDEX jobs_state_created_at_idx ON jobs (state, created_at, id);

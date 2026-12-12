@@ -113,7 +113,7 @@ func TestCreateJobRejectsBadInput(t *testing.T) {
 		})
 	}
 
-	// A five-WAV job is the valid upper edge of the topic rules.
+	// Задача с пятью WAV — валидная верхняя граница правил темы.
 	five := []Input{
 		{Role: RoleWAV, Path: "/1.wav"}, {Role: RoleWAV, Path: "/2.wav"},
 		{Role: RoleWAV, Path: "/3.wav"}, {Role: RoleWAV, Path: "/4.wav"},
@@ -179,7 +179,7 @@ func TestClaimJobSetsRunningWorkerAndLease(t *testing.T) {
 		t.Fatalf("lease expires in %s, want roughly a minute", until)
 	}
 
-	// The very same worker must not get it twice, and neither must another.
+	// Тот же worker не должен получить её дважды, и другой тоже.
 	again, err := store.ClaimJob(ctx, "worker-1", time.Minute)
 	if err != nil {
 		t.Fatalf("second ClaimJob: %v", err)
@@ -268,7 +268,8 @@ func TestFinalizeSucceededRecordsResult(t *testing.T) {
 		t.Fatalf("result = %+v", got.Result)
 	}
 
-	// Terminal states accept no further transition, whoever tries.
+	// Терминальные состояния не принимают дальнейших переходов, кто бы ни
+	// пытался.
 	done, err = store.Finalize(ctx, claimed.ID, "w1", StateFailed, nil, &Failure{Code: "late"})
 	if err != nil {
 		t.Fatalf("Finalize after success: %v", err)
@@ -290,8 +291,9 @@ func TestFinalizeGuards(t *testing.T) {
 		t.Fatalf("ClaimJob: %v / %v", claimed, err)
 	}
 
-	// A worker that no longer owns the job cannot write its outcome: this
-	// is what stops a resurrected zombie child from overwriting recovery.
+	// Worker, который больше не владеет задачей, не может записать её итог:
+	// это то, что мешает воскресшему зомби-потомку перезаписать
+	// восстановление.
 	done, err := store.Finalize(ctx, claimed.ID, "thief", StateSucceeded, &Result{
 		WAVPath: "/x", ReportPath: "/y",
 	}, nil)
@@ -302,8 +304,8 @@ func TestFinalizeGuards(t *testing.T) {
 		t.Fatal("Finalize by a non-owner succeeded")
 	}
 
-	// Queued jobs are not finalizable either: only a claimed (running) job
-	// has an owner allowed to close it.
+	// Queued-задачи тоже нельзя финализировать: только у захваченной
+	// (running) задачи есть владелец, которому разрешено её закрыть.
 	queued, err := store.CreateJob(ctx, KindForTest, `{}`, sampleInputs(t))
 	if err != nil {
 		t.Fatalf("CreateJob: %v", err)
@@ -316,7 +318,7 @@ func TestFinalizeGuards(t *testing.T) {
 		t.Fatal("Finalize moved a queued job to failed without a claim")
 	}
 
-	// Argument validation on both branches.
+	// Проверка аргументов в обеих ветках.
 	if _, err := store.Finalize(ctx, claimed.ID, "owner", StateSucceeded, nil, nil); err == nil {
 		t.Fatal("succeeded finalize without result must fail")
 	}
@@ -327,7 +329,7 @@ func TestFinalizeGuards(t *testing.T) {
 		t.Fatal("finalize into running must fail")
 	}
 
-	// Long messages are cut on a rune boundary, never mid-rune.
+	// Длинные сообщения режутся по границе рун, никогда посредине руны.
 	long := strings.Repeat("аб", 2000) // 2-byte runes
 	done, err = store.Finalize(ctx, claimed.ID, "owner", StateFailed, nil,
 		&Failure{Code: "big", Message: long})
@@ -350,7 +352,7 @@ func TestExpireInterruptedRecoveryMatrix(t *testing.T) {
 	store := openStore(t)
 	ctx := context.Background()
 
-	// alive: running with a future lease (a live worker renews it).
+	// живые: running с будущей арендой (живой worker её продлевает).
 	alive, err := store.CreateJob(ctx, KindForTest, `{}`, sampleInputs(t))
 	if err != nil {
 		t.Fatalf("CreateJob: %v", err)
@@ -359,7 +361,7 @@ func TestExpireInterruptedRecoveryMatrix(t *testing.T) {
 		t.Fatalf("ClaimJob alive: %v", err)
 	}
 
-	// dead: running whose lease already passed (the worker died).
+	// мёртвые: running, у которого аренда уже истекла (worker умер).
 	dead, err := store.CreateJob(ctx, KindForTest, `{}`, sampleInputs(t))
 	if err != nil {
 		t.Fatalf("CreateJob: %v", err)
@@ -370,8 +372,9 @@ func TestExpireInterruptedRecoveryMatrix(t *testing.T) {
 	expired := time.Now().UTC().Add(-time.Minute).Format(TimeLayout)
 	execSQL(t, store, `UPDATE jobs SET lease_expires_at = ? WHERE id = ?`, expired, dead.ID)
 
-	// abandoned: running with no lease at all, an impossible-but-legal row
-	// that must not make ExpireInterrupted fail or skip the sweep.
+	// забытые: running вообще без аренды — невозможная, но допустимая
+	// строка, из-за которой ExpireInterrupted не обязан падать или
+	// пропускать обход.
 	abandoned, err := store.CreateJob(ctx, KindForTest, `{}`, sampleInputs(t))
 	if err != nil {
 		t.Fatalf("CreateJob: %v", err)
@@ -380,7 +383,7 @@ func TestExpireInterruptedRecoveryMatrix(t *testing.T) {
 		`UPDATE jobs SET state = 'running', started_at = ?, lease_expires_at = NULL WHERE id = ?`,
 		time.Now().UTC().Format(TimeLayout), abandoned.ID)
 
-	// waiting: queued, must stay queued and claimable afterwards.
+	// ожидание: queued, обязана остаться queued и позже захватываемой.
 	waiting, err := store.CreateJob(ctx, KindForTest, `{}`, sampleInputs(t))
 	if err != nil {
 		t.Fatalf("CreateJob: %v", err)
@@ -427,7 +430,7 @@ func TestExpireInterruptedRecoveryMatrix(t *testing.T) {
 		t.Fatalf("waiting job not claimable after recovery: %v / %v", claimed, err)
 	}
 
-	// A second sweep is a no-op.
+	// Второй обход — пустая операция.
 	ids, err = store.ExpireInterrupted(ctx)
 	if err != nil || len(ids) != 0 {
 		t.Fatalf("second ExpireInterrupted = %v, %v; want none, nil", ids, err)
@@ -435,9 +438,9 @@ func TestExpireInterruptedRecoveryMatrix(t *testing.T) {
 }
 
 func TestRestartOfAnotherProcessDoesNotInterruptRunningJobs(t *testing.T) {
-	// The scenario the requirement calls out: the API restarts (opens and
-	// closes its own connection, or even runs its own recovery pass with a
-	// fresh lease still held) while a worker mix is in flight.
+	// Сценарий, прямо названный в требовании: API перезапускается (открывает
+	// и закрывает собственное соединение или даже выполняет свой обход
+	// восстановления при живой аренде), а сведение worker'а идёт.
 	dir := t.TempDir()
 	path := dir + "/app.db"
 
@@ -456,7 +459,7 @@ func TestRestartOfAnotherProcessDoesNotInterruptRunningJobs(t *testing.T) {
 		t.Fatalf("ClaimJob: %v / %v", claimed, err)
 	}
 
-	// An "API restart": brand-new store handle on the same file.
+	// «Перезапуск API»: совершенно новый handle хранилища на том же файле.
 	api, err := Open(path)
 	if err != nil {
 		t.Fatalf("Open api store: %v", err)
@@ -482,8 +485,9 @@ func TestRestartOfAnotherProcessDoesNotInterruptRunningJobs(t *testing.T) {
 }
 
 func TestFinalizeAfterRecoveryIsIgnored(t *testing.T) {
-	// The full race in miniature: worker dies, recovery marks the job
-	// interrupted, the real child finishes late and must not resurrect it.
+	// Полная гонка в миниатюре: worker умирает, восстановление помечает
+	// задачу прерванной, реальный потомок завершается поздно и не должен её
+	// воскресить.
 	store := openStore(t)
 	ctx := context.Background()
 

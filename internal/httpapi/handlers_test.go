@@ -20,13 +20,13 @@ import (
 	"filelab/internal/storage"
 )
 
-// ---- harness -------------------------------------------------------------
+// ---- тестовая обвязка ----------------------------------------------------
 
 type testEnv struct {
 	handler    http.Handler
 	store      *storage.Store
 	uploadRoot string
-	dbPath     string // shared with worker subprocesses in full-flow tests
+	dbPath     string // в сквозных тестах его разделяют с процессами worker'а
 }
 
 func newTestEnv(t *testing.T) *testEnv {
@@ -68,7 +68,7 @@ func (e *testEnv) get(t *testing.T, path string) *httptest.ResponseRecorder {
 	return e.do(t, httptest.NewRequest(http.MethodGet, path, nil))
 }
 
-// upload POSTs a multipart body of (field, filename, bytes) triples.
+// upload отправляет multipart-тело из троек (поле, имя файла, байты).
 func (e *testEnv) upload(t *testing.T, files ...uploadFile) *httptest.ResponseRecorder {
 	t.Helper()
 	body, contentType := multipartBody(t, files)
@@ -102,11 +102,12 @@ func multipartBody(t *testing.T, files []uploadFile) (*bytes.Buffer, string) {
 	return &body, writer.FormDataContentType()
 }
 
-// ---- WAV builders ---------------------------------------------------------
-// The fixtures under tests/fixtures are used by the full-flow test; the
-// unit tests synthesise just enough of a canonical RIFF table to pass or
-// fail the header sniff. audio.ReadWAV remains the deep validator, so a
-// declared data size may deliberately disagree with the bytes present.
+// ---- сборщики WAV ----------------------------------------------------------
+// Фикстуры из tests/fixtures использует сквозной тест; модульные тесты
+// синтезируют ровно достаточно канонической таблицы RIFF, чтобы пройти
+// или не пройти проверку заголовка. audio.ReadWAV остаётся глубоким
+// валидатором, поэтому заявленный размер data может намеренно не
+// совпадать с фактическими байтами.
 
 func buildWAV(rate uint32, channels, bits, format uint16, samples int, declaredDataBytes uint32) []byte {
 	pcmLen := samples * int(channels) * int(bits) / 8
@@ -129,7 +130,8 @@ func buildWAV(rate uint32, channels, bits, format uint16, samples int, declaredD
 	binary.Write(&buf, binary.LittleEndian, bits)
 	binary.Write(&buf, binary.LittleEndian, []byte("data"))
 	binary.Write(&buf, binary.LittleEndian, declaredDataBytes)
-	// A deterministic filler pattern keeps sizes small without all-zeros.
+	// Детерминированный заполнитель держит размеры маленькими не из-за
+	// нулей, а благодаря структуре.
 	for i := 0; i < pcmLen; i++ {
 		buf.WriteByte(byte(i*31 + 7))
 	}
@@ -149,7 +151,7 @@ func wavUpload(name string, content []byte) uploadFile {
 	return uploadFile{field: "wavs", filename: name, content: content}
 }
 
-// ---- assertions helpers ----------------------------------------------------
+// ---- вспомогательные проверки ---------------------------------------------
 
 func decodeView(t *testing.T, rec *httptest.ResponseRecorder, target any) {
 	t.Helper()
@@ -170,8 +172,8 @@ func decodeError(t *testing.T, rec *httptest.ResponseRecorder) string {
 	return view.Error
 }
 
-// assertNothingStored checks the promise "a rejected upload leaves neither
-// a job row nor input files behind".
+// assertNothingStored проверяет обещание «отвергнутая загрузка не оставляет
+// ни строки задачи, ни файлов входов».
 func (e *testEnv) assertNothingStored(t *testing.T) {
 	t.Helper()
 	counts, err := e.store.CountByState(context.Background())
@@ -191,7 +193,7 @@ func (e *testEnv) assertNothingStored(t *testing.T) {
 	}
 }
 
-// ---- tests -----------------------------------------------------------------
+// ---- тесты ------------------------------------------------------------------
 
 func TestHealthReportsTopicAndVersion(t *testing.T) {
 	env := newTestEnv(t)
@@ -205,7 +207,7 @@ func TestHealthReportsTopicAndVersion(t *testing.T) {
 		t.Fatalf("health view = %+v", view)
 	}
 
-	// Wrong methods must not answer the health document.
+	// Неверные методы не должны отвечать документом health.
 	rec = env.do(t, httptest.NewRequest(http.MethodPost, "/api/health", nil))
 	if rec.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("POST /api/health = %d, want 405", rec.Code)
@@ -235,7 +237,8 @@ func TestUploadCreatesQueuedJob(t *testing.T) {
 		t.Fatalf("statusUrl = %q", created.StatusURL)
 	}
 
-	// The database row must exist with the three inputs in upload order.
+	// Строка в базе обязана существовать с тремя входами в порядке
+	// загрузки.
 	job, err := env.store.GetJob(context.Background(), created.ID)
 	if err != nil {
 		t.Fatalf("GetJob: %v", err)
@@ -259,7 +262,8 @@ func TestUploadCreatesQueuedJob(t *testing.T) {
 		}
 	}
 
-	// Detail view must show the inputs and (for a queued job) no result.
+	// Подробный вид обязан показывать входы и (для queued-задачи) отсутствие
+	// результата.
 	rec = env.get(t, "/api/jobs/"+created.ID)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("detail status = %d: %s", rec.Code, rec.Body)
@@ -293,7 +297,7 @@ func TestUploadRejections(t *testing.T) {
 				offsetsOf(0, 0, 0, 0, 0, 0),
 			},
 			want:   http.StatusBadRequest,
-			reason: "at most 5",
+			reason: "не более 5",
 		},
 		{
 			name:   "offsets file missing",
@@ -305,19 +309,19 @@ func TestUploadRejections(t *testing.T) {
 			name:   "offsets count mismatches the files",
 			files:  []uploadFile{wavUpload("a.wav", okWAV(8000, 4)), wavUpload("b.wav", okWAV(8000, 4)), offsetsOf(0)},
 			want:   http.StatusBadRequest,
-			reason: "1 values but 2",
+			reason: "1 значений, но загружено 2",
 		},
 		{
 			name:   "offsets object instead of an array",
 			files:  append([]uploadFile{wavUpload("a.wav", okWAV(8000, 4)), wavUpload("b.wav", okWAV(8000, 4))}, uploadFile{field: "offsets", filename: "o.json", content: []byte(`{"0":0}`)}),
 			want:   http.StatusBadRequest,
-			reason: "array of integers",
+			reason: "массивом целых",
 		},
 		{
 			name:   "negative offset",
 			files:  []uploadFile{wavUpload("a.wav", okWAV(8000, 4)), wavUpload("b.wav", okWAV(8000, 4)), offsetsOf(0, -1)},
 			want:   http.StatusBadRequest,
-			reason: "non-negative",
+			reason: "неотрицательными",
 		},
 		{
 			name: "fractional offset",
@@ -325,7 +329,7 @@ func TestUploadRejections(t *testing.T) {
 				uploadFile{field: "offsets", filename: "o.json", content: []byte("[0, 1.5]")},
 			},
 			want:   http.StatusBadRequest,
-			reason: "array of integers",
+			reason: "массивом целых",
 		},
 		{
 			name: "trailing garbage after the offsets array",
@@ -333,13 +337,13 @@ func TestUploadRejections(t *testing.T) {
 				uploadFile{field: "offsets", filename: "o.json", content: []byte("[0, 1]\n[2]")},
 			},
 			want:   http.StatusBadRequest,
-			reason: "unexpected data",
+			reason: "после JSON-массива",
 		},
 		{
 			name:   "mixed sample rates are refused",
 			files:  []uploadFile{wavUpload("a.wav", okWAV(44100, 4)), wavUpload("b.wav", okWAV(48000, 4)), offsetsOf(0, 0)},
 			want:   http.StatusBadRequest,
-			reason: "sample rate",
+			reason: "частота дискретизации",
 		},
 		{
 			name:   "not a WAV at all",
@@ -351,13 +355,13 @@ func TestUploadRejections(t *testing.T) {
 			name:   "stereo WAV",
 			files:  []uploadFile{wavUpload("a.wav", buildWAV(8000, 2, 16, 1, 8, 0)), wavUpload("b.wav", okWAV(8000, 4)), offsetsOf(0, 0)},
 			want:   http.StatusBadRequest,
-			reason: "mono",
+			reason: "монофонические",
 		},
 		{
 			name:   "24-bit WAV",
 			files:  []uploadFile{wavUpload("a.wav", buildWAV(8000, 1, 24, 1, 8, 0)), wavUpload("b.wav", okWAV(8000, 4)), offsetsOf(0, 0)},
 			want:   http.StatusBadRequest,
-			reason: "16-bit",
+			reason: "16-битные",
 		},
 		{
 			name:   "IEEE float format",
@@ -404,9 +408,9 @@ func TestUploadRejections(t *testing.T) {
 	}
 }
 
-// TestUploadCutShortBodyIsRejected covers the honest classification of a
-// body that ends mid-stream: the closing boundary never arrives, which is
-// a malformed request, not a "too large" one.
+// TestUploadCutShortBodyIsRejected покрывает честную классификацию тела,
+// оборвавшегося на середине потока: закрывающая граница так и не пришла,
+// что означает испорченный запрос, а не «слишком большой».
 func TestUploadCutShortBodyIsRejected(t *testing.T) {
 	env := newTestEnv(t)
 
@@ -415,7 +419,7 @@ func TestUploadCutShortBodyIsRejected(t *testing.T) {
 		wavUpload("b.wav", okWAV(8000, 4)),
 		offsetsOf(0, 0),
 	})
-	truncated := full.Bytes()[:full.Len()-8] // drop the closing boundary
+	truncated := full.Bytes()[:full.Len()-8] // убираем закрывающую границу
 
 	req := httptest.NewRequest(http.MethodPost, "/api/jobs", bytes.NewReader(truncated))
 	req.Header.Set("Content-Type", contentType)
@@ -423,7 +427,7 @@ func TestUploadCutShortBodyIsRejected(t *testing.T) {
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, want 400: %s", rec.Code, rec.Body)
 	}
-	if msg := decodeError(t, rec); !strings.Contains(msg, "middle of the upload") {
+	if msg := decodeError(t, rec); !strings.Contains(msg, "посреди загрузки") {
 		t.Fatalf("message %q should say the upload was cut short", msg)
 	}
 	env.assertNothingStored(t)
@@ -459,8 +463,8 @@ func TestListJobsNewestFirst(t *testing.T) {
 			t.Fatalf("CreateJob %d: %v", i, err)
 		}
 		ids[i] = job.ID
-		// created_at has microsecond resolution; guarantee a visible order
-		// even on a coarse clock.
+		// created_at имеет микросекундное разрешение; гарантируем
+		// различимый порядок даже на грубых часах.
 		time.Sleep(time.Millisecond)
 	}
 
@@ -486,7 +490,7 @@ func TestListJobsNewestFirst(t *testing.T) {
 			t.Fatalf("list row = %+v", view)
 		}
 	}
-	// Newest first means the last created is the first row.
+	// «Свежие первыми» означает, что последняя созданная — первая строка.
 	if list.Jobs[0].ID != ids[2] {
 		t.Fatalf("first row = %s, want %s", list.Jobs[0].ID, ids[2])
 	}
@@ -506,11 +510,11 @@ func TestListJobsEmptyIsAnArray(t *testing.T) {
 func TestJobDetailUnknownAndMalformedIDs(t *testing.T) {
 	env := newTestEnv(t)
 	for _, path := range []string{
-		"/api/jobs/00000000000000000000000000000000",   // well formed, never created
-		"/api/jobs/%20%200000000000000000000000000000", // encoded junk is not an id
+		"/api/jobs/00000000000000000000000000000000",   // корректный, но никогда не создавался
+		"/api/jobs/%20%200000000000000000000000000000", // закодированный мусор — не id
 		"/api/jobs/short",
 		"/api/jobs/",
-		"/api/jobs/DEADBEEFDEADBEEFDEADBEEFDEADBEEF", // uppercase is not our ids
+		"/api/jobs/DEADBEEFDEADBEEFDEADBEEFDEADBEEF", // верхний регистр — не наши id
 	} {
 		rec := env.get(t, path)
 		if rec.Code != http.StatusNotFound {
@@ -523,7 +527,8 @@ func TestResultsRequireSucceededJob(t *testing.T) {
 	env := newTestEnv(t)
 	ctx := context.Background()
 
-	// Seed one job through the real queue path so Finalize guards apply.
+	// Заводим одну задачу через настоящий путь очереди, чтобы работали
+	// стражи Finalize.
 	if _, err := env.store.CreateJob(ctx, jobs.Kind, `{}`, []storage.Input{
 		{Role: storage.RoleWAV, Path: "/x/a.wav"},
 		{Role: storage.RoleWAV, Path: "/x/b.wav"},
@@ -536,13 +541,13 @@ func TestResultsRequireSucceededJob(t *testing.T) {
 		t.Fatalf("ClaimJob: %v %v", claimed, err)
 	}
 
-	// Running: results exist conceptually but are not committed yet.
+	// Running: результаты conceptually есть, но ещё не закоммичены.
 	rec := env.get(t, "/api/jobs/"+claimed.ID+"/results/mix.wav")
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("running job download = %d, want 409: %s", rec.Code, rec.Body)
 	}
 
-	// Finalize as failed: the conflict message must say so plainly.
+	// Finalize как отказ: сообщение о конфликте обязано сказать это прямо.
 	ok, err := env.store.Finalize(ctx, claimed.ID, "w-test", storage.StateFailed,
 		nil, &storage.Failure{Code: storage.CodeWorkerFailed, Message: "bad wav"})
 	if err != nil || !ok {
@@ -553,7 +558,7 @@ func TestResultsRequireSucceededJob(t *testing.T) {
 		t.Fatalf("failed job download = %d, want 409", rec.Code)
 	}
 
-	// A second job reaches succeeded with real files on disk.
+	// Вторая задача доходит до succeeded с настоящими файлами на диске.
 	mixPath := filepath.Join(t.TempDir(), "mix.wav")
 	if err := os.WriteFile(mixPath, []byte("RIFFmixed"), 0o644); err != nil {
 		t.Fatal(err)
@@ -598,7 +603,7 @@ func TestResultsRequireSucceededJob(t *testing.T) {
 		t.Fatalf("report download = %d ct=%q", rec.Code, rec.Header().Get("Content-Type"))
 	}
 
-	// Range requests must work so the browser can seek inside mix.wav.
+	// Запросы Range обязаны работать, чтобы браузер мог перемотывать mix.wav.
 	rangeReq := httptest.NewRequest(http.MethodGet, "/api/jobs/"+job2.ID+"/results/mix.wav", nil)
 	rangeReq.Header.Set("Range", "bytes=1-3")
 	rec = env.do(t, rangeReq)
@@ -606,7 +611,8 @@ func TestResultsRequireSucceededJob(t *testing.T) {
 		t.Fatalf("range = %d %q, want 206 \"IFF\"", rec.Code, rec.Body)
 	}
 
-	// Unknown result names and unknown ids never leak the filesystem.
+	// Неизвестные имена результатов и неизвестные id не раскрывают файловую
+	// систему.
 	rec = env.get(t, "/api/jobs/"+job2.ID+"/results/secret.txt")
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("unknown result = %d, want 404", rec.Code)
@@ -620,8 +626,8 @@ func TestResultsRequireSucceededJob(t *testing.T) {
 		t.Fatalf("unknown id download = %d, want 404", rec.Code)
 	}
 
-	// A succeeded job whose file vanished underneath the API reports 404
-	// instead of panicking.
+	// Успешная задача, у которой файл исчез из-под ног API, отвечает 404,
+	// а не паникует.
 	if err := os.Remove(mixPath); err != nil {
 		t.Fatalf("remove mix: %v", err)
 	}
@@ -630,7 +636,7 @@ func TestResultsRequireSucceededJob(t *testing.T) {
 		t.Fatalf("vanished file = %d, want 404: %s", rec.Code, rec.Body)
 	}
 
-	// The detail view of the succeeded job offers exactly the two links.
+	// Подробный вид успешной задачи предлагает ровно две ссылки.
 	rec = env.get(t, "/api/jobs/"+job2.ID)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("detail = %d", rec.Code)
@@ -681,8 +687,9 @@ func TestWebUIIsServed(t *testing.T) {
 		}
 	}
 
-	// No directory listings, no traversal, no surprises: unknown names are
-	// plain 404s (the embedded FS holds exactly three files).
+	// Никаких листингов каталогов, никаких обходов путей, никаких
+	// сюрпризов: неизвестные имена — обычные 404 (встроенная FS содержит
+	// ровно три файла).
 	for _, path := range []string{"/secrets", "/internal/web.go", "/nonexistent.css", "/app.js.map"} {
 		rec := env.get(t, path)
 		if rec.Code != http.StatusNotFound {

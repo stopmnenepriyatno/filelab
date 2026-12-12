@@ -12,9 +12,9 @@ import (
 	"filelab/internal/storage"
 )
 
-// jobView is the wire shape of one job. Inputs and result links are added
-// by the detail view only (links are built here, the browser never guesses
-// paths). Timestamps are the storage UTC strings verbatim.
+// jobView — формат одной задачи на проводе. Входы и ссылки результатов
+// добавляет только подробный вид (с links строит здесь, браузер пути
+// не угадывает). Времена — строки storage UTC как есть.
 type jobView struct {
 	ID           string      `json:"id"`
 	Kind         string      `json:"kind"`
@@ -28,9 +28,9 @@ type jobView struct {
 	Result       *resultView `json:"result,omitempty"`
 }
 
-// inputView names an input by its role and generated file name; the
-// original browser-side name is not stored, so nothing user-typed is ever
-// echoed back as a path.
+// inputView называет вход по роли и сгенерированному имени; исходное
+// имя из браузера не сохраняется, поэтому ничего пользовательского не
+// возвращается как путь.
 type inputView struct {
 	Role string `json:"role"`
 	Name string `json:"name"`
@@ -42,7 +42,7 @@ type resultView struct {
 	SizeBytes int64  `json:"sizeBytes"`
 }
 
-// createdView is the 202 answer of POST /api/jobs.
+// createdView — ответ 202 на POST /api/jobs.
 type createdView struct {
 	ID        string `json:"id"`
 	State     string `json:"state"`
@@ -50,8 +50,8 @@ type createdView struct {
 	StatusURL string `json:"statusUrl"`
 }
 
-// newJobView converts a stored job; withDetails attaches inputs and the
-// result links of a succeeded job.
+// newJobView превращает сохранённую задачу; withDetails добавляет входы и
+// ссылки результатов успешной задачи.
 func (s *Server) newJobView(job *storage.Job, withDetails bool) *jobView {
 	view := &jobView{
 		ID:           job.ID,
@@ -89,18 +89,17 @@ func isNotFound(err error) bool {
 	return errors.Is(err, storage.ErrNotFound)
 }
 
-// serveStoredFile writes a database-referenced file with an explicit
-// content type (extension-derived types vary per OS) and lets
-// ServeContent handle Range requests, so the browser audio player can
-// seek inside mix.wav.
+// serveStoredFile пишет файл из базы данных с явным content type (типы по
+// расширению меняются от ОС к ОС) и предоставляет Range самому
+// ServeContent, чтобы аудиоплеер браузера мог перемотывать mix.wav.
 func (s *Server) serveStoredFile(w http.ResponseWriter, r *http.Request,
 	filePath, downloadName, contentType string) {
 	file, err := os.Open(filePath)
 	if err != nil {
 		if os.IsNotExist(err) {
-			// The database promised a file the filesystem no longer has
-			// (an operator cleaned data/): report, never panic.
-			writeError(w, http.StatusNotFound, "result file is missing from the server")
+			// База обещала файл, которого на файловой системе больше нет
+			// (администратор почистил data/): сообщить, а не паниковать.
+			writeError(w, http.StatusNotFound, "файл результата исчез на сервере")
 			return
 		}
 		s.internalError(w, r, "open result file", err)
@@ -115,21 +114,23 @@ func (s *Server) serveStoredFile(w http.ResponseWriter, r *http.Request,
 	}
 
 	if info.IsDir() {
-		// A directory under a result path is operator damage, not a file
-		// the browser could download; ServeContent would turn it into a
-		// listing we never want to show.
-		writeError(w, http.StatusNotFound, "result file is missing from the server")
+		// Каталог вместо результата — это повреждение данными
+		// администратором, а не файл, который браузер мог бы скачать;
+		// ServeContent превратил бы его в листинг, который мы не хотим
+		// показывать.
+		writeError(w, http.StatusNotFound, "файл результата исчез на сервере")
 		return
 	}
 
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Content-Disposition", contentDisposition(downloadName))
-	// Passing an empty name stops ServeContent from overriding our type.
+	// Пустое имя не даёт ServeContent переопределить наш тип.
 	http.ServeContent(w, r, "", info.ModTime(), file)
 }
 
-// contentDisposition quotes and sanitises the download name: the name is
-// one of ours, but the header syntax still must not break on any character.
+// contentDisposition экранирует и чистит имя скачивания: имя — наше,
+// но синтаксис заголовка всё равно не должен ломаться ни на одном
+// символе.
 func contentDisposition(name string) string {
 	safe := make([]rune, 0, len(name))
 	for _, rn := range name {

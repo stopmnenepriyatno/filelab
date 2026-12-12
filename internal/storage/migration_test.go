@@ -7,13 +7,13 @@ import (
 	"testing"
 )
 
-// TestConcurrentMigrationOnFreshDatabase covers the first-run race: the
-// API and the worker start at the same instant against a database file
-// that does not exist yet. Reading the applied-migration set happens
-// before the write lock is taken, so naive code lets both processes run
-// 0001_init.sql and the loser dies on "table already exists". The apply
-// transaction re-checks the version under the IMMEDIATE write lock, so
-// exactly one process may create the schema.
+// TestConcurrentMigrationOnFreshDatabase покрывает гонку первого запуска:
+// API и worker стартуют в один момент против ещё не существующего файла
+// базы. Чтение набора применённых миграций происходит до взятия
+// писательского лока, поэтому наивный код даёт обоим процессам выполнить
+// 0001_init.sql, и проигравший умирает на "table already exists".
+// Транзакция применения перепроверяет версию под IMMEDIATE писательским
+// лока, поэтому создать схему может ровно один процесс.
 func TestConcurrentMigrationOnFreshDatabase(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "first-run.db")
 
@@ -47,8 +47,8 @@ func TestConcurrentMigrationOnFreshDatabase(t *testing.T) {
 
 	ctx := context.Background()
 
-	// The file must exist and hold exactly one recorded migration, not
-	// one per participant.
+	// Файл обязан существовать и хранить ровно одну записанную миграцию, а
+	// не по одной на каждого участника.
 	var applied int
 	if err := stores[0].db.QueryRowContext(ctx,
 		`SELECT COUNT(*) FROM schema_migrations`).Scan(&applied); err != nil {
@@ -59,8 +59,8 @@ func TestConcurrentMigrationOnFreshDatabase(t *testing.T) {
 			applied, openers)
 	}
 
-	// Every handle must see a usable schema: write through one, read
-	// through another.
+	// Каждое соединение должно видеть рабочую схему: запись через одно,
+	// чтение через другое.
 	job, err := stores[3].CreateJob(ctx, KindForTest, `{}`, sampleInputs(t))
 	if err != nil {
 		t.Fatalf("CreateJob through opener 3: %v", err)

@@ -13,7 +13,7 @@ import (
 	"unicode/utf8"
 )
 
-// State is a job lifecycle state.
+// State — состояние жизненного цикла задачи.
 type State string
 
 const (
@@ -23,15 +23,15 @@ const (
 	StateFailed    State = "failed"
 )
 
-// Input roles of a topic-11 job: 2..5 WAV files plus exactly one offsets
-// JSON. Paths are recorded as the worker will read them.
+// Роли входов задачи темы 11: 2..5 WAV-файлов плюс ровно один JSON
+// смещений. Пути записываются так, как их будет читать worker.
 const (
 	RoleWAV     = "wav"
 	RoleOffsets = "offsets"
 )
 
-// ErrorCode values that FileLab itself produces. Everything else comes from
-// the audio module's message and is stored under CodeWorkerFailed.
+// Значения ErrorCode, которые порождает сам FileLab. Всё остальное приходит
+// из сообщений модуля audio и сохраняется под CodeWorkerFailed.
 const (
 	CodeInterrupted   = "interrupted"
 	CodeTimeout       = "timeout"
@@ -42,31 +42,31 @@ const (
 	CodeMissingResult = "missing_result"
 )
 
-// maxErrorMessage keeps user-influenced failure text bounded before it
-// reaches the database.
+// maxErrorMessage ограничивает текст отказа, зависящий от пользователя,
+// до попадания в базу данных.
 const maxErrorMessage = 2000
 
-// Input is one file attached to a job.
+// Input — один файл, прикреплённый к задаче.
 type Input struct {
 	Role string
 	Path string
 }
 
-// Result points at the files a successful job produced.
+// Result указывает на файлы, которые создала успешная задача.
 type Result struct {
 	WAVPath    string
 	ReportPath string
 	SizeBytes  int64
 }
 
-// Failure carries why a job failed.
+// Failure хранит причину падения задачи.
 type Failure struct {
 	Code    string
 	Message string
 }
 
-// Job is one row of the jobs table with its inputs attached. Timestamps are
-// UTC strings in TimeLayout; empty means absent.
+// Job — одна строка таблицы jobs со своими входами. Времена — UTC-строки в
+// TimeLayout; пустая строка означает отсутствие.
 type Job struct {
 	ID           string
 	Kind         string
@@ -83,7 +83,7 @@ type Job struct {
 	Result       *Result
 }
 
-// ScanInput lists inputs ordered by their position within the job.
+// WAVs перечисляет пути WAV-входов задачи.
 func (j *Job) WAVs() []string {
 	paths := make([]string, 0, len(j.Inputs))
 	for _, in := range j.Inputs {
@@ -94,7 +94,7 @@ func (j *Job) WAVs() []string {
 	return paths
 }
 
-// Offsets returns the path of the job's offsets JSON ("" when absent).
+// Offsets возвращает путь JSON смещений задачи ("" при отсутствии).
 func (j *Job) Offsets() string {
 	for _, in := range j.Inputs {
 		if in.Role == RoleOffsets {
@@ -104,8 +104,9 @@ func (j *Job) Offsets() string {
 	return ""
 }
 
-// CreateJob stores a new queued job with its inputs in one transaction.
-// paramsJSON must be valid JSON ("" means no parameters).
+// CreateJob сохраняет новую queued-задачу с её входами в одной
+// транзакции. paramsJSON обязан быть валидным JSON ("" означает «без
+// параметров»).
 func (s *Store) CreateJob(ctx context.Context, kind, paramsJSON string, inputs []Input) (*Job, error) {
 	if strings.TrimSpace(kind) == "" {
 		return nil, errors.New("storage: job kind is empty")
@@ -168,7 +169,7 @@ func (s *Store) CreateJob(ctx context.Context, kind, paramsJSON string, inputs [
 	return s.GetJob(ctx, id)
 }
 
-// GetJob loads one job with its inputs, or ErrNotFound.
+// GetJob загружает одну задачу с её входами либо ErrNotFound.
 func (s *Store) GetJob(ctx context.Context, id string) (*Job, error) {
 	j, err := scanJobRow(s.queryRowOnce(ctx,
 		`SELECT `+jobColumns+`
@@ -188,9 +189,9 @@ func (s *Store) GetJob(ctx context.Context, id string) (*Job, error) {
 	return j, nil
 }
 
-// ListJobs returns jobs newest first without their inputs (the list view
-// needs the job state, the detail view uses GetJob). limit is passed
-// straight to SQLite and must be positive; the HTTP layer caps it.
+// ListJobs возвращает задачи от свежих к старым без входов (списку нужно
+// только состояние, подробный вид использует GetJob). limit передаётся в
+// SQLite как есть и обязан быть положительным; HTTP-слой его ограничивает.
 func (s *Store) ListJobs(ctx context.Context, limit int) ([]*Job, error) {
 	if limit < 1 {
 		return nil, fmt.Errorf("storage: list limit must be >= 1, got %d", limit)
@@ -217,8 +218,8 @@ func (s *Store) ListJobs(ctx context.Context, limit int) ([]*Job, error) {
 	return jobs, nil
 }
 
-// rowScanner is satisfied by *sql.Row and *sql.Rows: one scan routine for
-// the single and the list read keeps both column sets identical.
+// rowScanner реализуют *sql.Row и *sql.Rows: одна процедура scan для
+// одиночного и списочного чтения держит оба набора колонок одинаковыми.
 type rowScanner interface {
 	Scan(dest ...any) error
 }
@@ -227,8 +228,8 @@ const jobColumns = `id, kind, state, params_json, created_at, started_at, finish
 	        worker_id, lease_expires_at, error_code, error_message,
 	        result_wav_path, result_report_path, result_size_bytes`
 
-// scanJobRow reads one jobs row; sql.ErrNoRows passes through untouched so
-// the caller can still tell "absent" from "unreadable".
+// scanJobRow читает одну строку jobs; sql.ErrNoRows проходит нетронутым,
+// чтобы вызывающий по-прежнему отличал «нет строки» от «нечего читать».
 func scanJobRow(row rowScanner) (*Job, error) {
 	var j Job
 	var (
@@ -283,11 +284,11 @@ func (s *Store) listInputs(ctx context.Context, jobID string) ([]Input, error) {
 	return inputs, nil
 }
 
-// ClaimJob atomically moves the oldest queued job to running under workerID
-// with a lease of the given duration, and returns it. It returns (nil, nil)
-// when the queue is empty. The claim is one IMMEDIATE transaction, so two
-// workers racing for the same job queue up on the SQLite write lock and
-// exactly one of them takes the job.
+// ClaimJob атомарно переносит старейшую queued-задачу в running под
+// workerID с арендой указанной длительности и возвращает её. Возвращает
+// (nil, nil), когда очередь пуста. Захват — одна транзакция IMMEDIATE,
+// поэтому два worker'а, претендующие на одну задачу, выстраиваются в
+// очередь на писательский лок SQLite, и ровно один забирает задачу.
 func (s *Store) ClaimJob(ctx context.Context, workerID string, lease time.Duration) (*Job, error) {
 	if workerID == "" {
 		return nil, errors.New("storage: worker id is empty")
@@ -298,21 +299,21 @@ func (s *Store) ClaimJob(ctx context.Context, workerID string, lease time.Durati
 
 	var claimed string
 	err := inTx(ctx, s.db, func(tx *sql.Tx) error {
-		// inTx re-runs this whole callback when SQLite reports a lock, and a
-		// plain SQLITE_BUSY can surface as late as COMMIT — after the pick
-		// and the update below have already "succeeded" and been rolled
-		// back. So every attempt starts by discarding the previous one's
-		// result: only the attempt that reaches COMMIT (the last call,
-		// right before inTx returns nil) may leave an id behind. Without
-		// this reset a retried claim could return a job id from a rolled-
-		// back attempt even when the retry itself claimed nothing.
+		// inTx перезапускает весь этот колбэк, когда SQLite сообщает о
+		// блокировке, а чистый SQLITE_BUSY может всплыть аж на COMMIT — после
+		// того как выбор и обновление ниже уже «удались» и были откачены.
+		// Поэтому каждая попытка начинается со сброса результата предыдущей:
+		// id остаётся только от попытки, дошедшей до COMMIT (последний вызов,
+		// прямо перед возвратом nil из inTx). Без этого сброса повторенный
+		// захват мог бы вернуть id из откаченной попытки, даже если сам повтор
+		// ничего не захватил.
 		claimed = ""
 		var id string
 		err := tx.QueryRowContext(ctx,
 			`SELECT id FROM jobs WHERE state = 'queued'
 			 ORDER BY created_at, id LIMIT 1`).Scan(&id)
 		if errors.Is(err, sql.ErrNoRows) {
-			return nil // nothing to claim
+			return nil // захватывать нечего
 		}
 		if err != nil {
 			return fmt.Errorf("pick next job: %w", err)
@@ -332,8 +333,8 @@ func (s *Store) ClaimJob(ctx context.Context, workerID string, lease time.Durati
 			return fmt.Errorf("claim job rows: %w", err)
 		}
 		if affected != 1 {
-			// The write lock is held for the whole transaction, so this is a
-			// bug rather than a race; report it instead of claiming silently.
+			// Писательский лок удерживается всю транзакцию, поэтому это баг, а
+			// не гонка; сообщаем о нём вместо молчаливого захвата.
 			return fmt.Errorf("claim job %s: state changed under the write lock", id)
 		}
 		claimed = id
@@ -348,9 +349,10 @@ func (s *Store) ClaimJob(ctx context.Context, workerID string, lease time.Durati
 	return s.GetJob(ctx, claimed)
 }
 
-// RenewLease pushes the lease of a still-running job of this worker forward.
-// It reports false when the job is no longer this worker's (finished,
-// failed or taken away), which the runner treats as "stop the child".
+// RenewLease продлевает аренду всё ещё работающей задачи этого worker'а.
+// Возвращает false, когда задача больше не принадлежит этому worker'у
+// (завершена, упала или отобрана), — runner считает это как «остановить
+// потомка».
 func (s *Store) RenewLease(ctx context.Context, jobID, workerID string, lease time.Duration) (bool, error) {
 	if lease <= 0 {
 		return false, errors.New("storage: lease duration must be positive")
@@ -369,14 +371,15 @@ func (s *Store) RenewLease(ctx context.Context, jobID, workerID string, lease ti
 	return affected == 1, nil
 }
 
-// Finalize moves a job claimed by workerID to succeeded or failed. It only
-// fires while the row is still 'running' under the same worker, so a worker
-// whose lease expired and whose job was recovered as interrupted can never
-// resurrect it. The second return value reports whether the transition
-// happened; a false with nil error means "someone else already closed it".
+// Finalize переводит задачу, захваченную workerID, в succeeded или failed.
+// Переход удаётся, только пока строка всё ещё 'running' за тем же
+// worker'ом, поэтому worker, у которого истекла аренда и чью задачу
+// восстановление пометило прерванной, не может её воскресить. Второй
+// результат сообщает, произошёл ли переход; false при nil-ошибке означает
+// «кто-то уже закрыл задачу».
 //
-// The caller must have the result files already renamed into place before
-// calling with StateSucceeded: the database is the commit point.
+// Вызывающий обязан заранее переименовать файлы результатов на место:
+// база данных — это точка коммита.
 func (s *Store) Finalize(ctx context.Context, jobID, workerID string, state State, result *Result, failure *Failure) (bool, error) {
 	if workerID == "" {
 		return false, errors.New("storage: worker id is empty")
@@ -425,14 +428,14 @@ func (s *Store) Finalize(ctx context.Context, jobID, workerID string, state Stat
 	return affected == 1, nil
 }
 
-// ExpireInterrupted recovers from an abrupt worker death: running jobs
-// whose lease expired cannot have a live owner any more, because a working
-// runner renews the lease of every running child far before it expires.
-// Such jobs become failed with code interrupted; queued jobs are untouched
-// and stay claimable. Returns the ids that were recovered.
+// ExpireInterrupted восстанавливает после внезапной смерти worker'а: у
+// running-задач с истёкшей арендой не может быть живого владельца, потому
+// что рабочий runner продлевает аренду каждого живого потомка задолго до
+// истечения. Такие задачи становятся failed с кодом interrupted; queued
+// не тронуты и остаются захватываемыми. Возвращает восстановленные id.
 //
-// Nothing here runs implicitly at Open: the API process must be able to
-// restart without touching jobs a live worker is still running.
+// Ничего из этого не выполняется молча при Open: процесс API должен
+// перезапускаться, не трогая задачи, которые живой worker ещё выполняет.
 func (s *Store) ExpireInterrupted(ctx context.Context) ([]string, error) {
 	now := utc(time.Now().UTC())
 
@@ -469,7 +472,7 @@ func (s *Store) ExpireInterrupted(ctx context.Context) ([]string, error) {
 		placeholders = strings.TrimRight(placeholders, ", ")
 		args := make([]any, 0, len(ids)+3)
 		args = append(args, now, CodeInterrupted,
-			"worker stopped before the job finished; the mix must be submitted again")
+			"worker остановился до завершения задачи; сведение нужно отправить заново")
 		for _, id := range ids {
 			args = append(args, id)
 		}
@@ -488,8 +491,9 @@ func (s *Store) ExpireInterrupted(ctx context.Context) ([]string, error) {
 	return ids, nil
 }
 
-// HasPending reports whether any queued job exists; the runner uses it to
-// tell "queue empty, exit when idle" from "all slots busy".
+// HasPending сообщает, есть ли хотя бы одна queued-задача; runner
+// использует это, чтобы отличить «очередь пуста, выход по idle» от «все
+// слоты заняты».
 func (s *Store) HasPending(ctx context.Context) (bool, error) {
 	var count int
 	err := s.queryRowOnce(ctx,
@@ -500,7 +504,7 @@ func (s *Store) HasPending(ctx context.Context) (bool, error) {
 	return count > 0, nil
 }
 
-// CountByState returns how many jobs sit in each state.
+// CountByState возвращает, сколько задач находится в каждом состоянии.
 func (s *Store) CountByState(ctx context.Context) (map[State]int, error) {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT state, COUNT(*) FROM jobs GROUP BY state`)
@@ -524,8 +528,9 @@ func (s *Store) CountByState(ctx context.Context) (map[State]int, error) {
 	return counts, nil
 }
 
-// newID returns 32 hex characters from the system randomness: collision
-// free for this course workload and safe as a directory name.
+// newID возвращает 32 hex-символа из системного генератора случайных
+// чисел: без коллизий для нагрузки этой курсовой и безопасно как имя
+// каталога.
 func newID() (string, error) {
 	var buf [16]byte
 	if _, err := rand.Read(buf[:]); err != nil {
@@ -538,7 +543,7 @@ func truncate(s string, limit int) string {
 	if limit <= 0 || len(s) <= limit {
 		return s
 	}
-	// Cut on a rune boundary so the message stays valid UTF-8.
+	// Режем по границе рун, чтобы сообщение осталось валидным UTF-8.
 	cut := limit
 	for cut > 0 && !utf8.RuneStart(s[cut]) {
 		cut--

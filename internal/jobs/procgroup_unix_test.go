@@ -15,16 +15,17 @@ import (
 	"filelab/internal/storage"
 )
 
-// TestRunnerKillsWholeProcessGroupOnTimeout checks point 2 of the review:
-// exec.CommandContext only ever kills the process it started. The handler
-// below starts a background sleep, then execs a long foreground sleep, so
-// killing the leader (the exec'ed sleep) provably leaves the background
-// sleep alive unless the whole process group is signalled.
+// TestRunnerKillsWholeProcessGroupOnTimeout проверяет пункт 2 разбора:
+// exec.CommandContext убивает только запущенный им процесс. Приведённый
+// ниже обработчик запускает фоновый sleep, затем исполняет через exec
+// долгий сон на переднем плане, поэтому убийство лидера (исполненного сна)
+// доказанно оставляет фоновый сон живым, если сигнал не послан всей
+// группе процессов.
 func TestRunnerKillsWholeProcessGroupOnTimeout(t *testing.T) {
-	// The pid file must live outside the job data directory: a recorded
-	// failure removes that directory, and the test still needs the pid
-	// after the job is closed. The child inherits the test process env
-	// (the runner never sets cmd.Env), so an env var names the target.
+	// Файл pid обязан жить вне каталога данных задачи: записанный отказ
+	// удаляет этот каталог, а pid нужен тесту и после закрытия задачи.
+	// Потомок наследует окружение тест-процесса (runner никогда не задаёт
+	// cmd.Env), поэтому цель указывает переменная окружения.
 	pidFile := filepath.Join(t.TempDir(), "sleep.pid")
 	t.Setenv("FILELAB_TEST_SLEEP_PID", pidFile)
 
@@ -34,11 +35,11 @@ sleep 20 &
 echo $! > "$FILELAB_TEST_SLEEP_PID"
 exec sleep 30
 `)
-	// The timeout is generous (1.5 s) so slow process startup on a loaded
-	// CI box cannot win the race against the script writing its pid file;
-	// the detection side does not care: without a group kill the
-	// background sleep would live until t+20 s, far beyond the 3 s
-	// polling window below.
+	// Тайм-аут щедрый (1.5 с), чтобы медленный старт процесса на
+	// загруженном CI не выиграл гонку у записи скриптом своего pid-файла;
+	// стороне обнаружения всё равно: без группового убийства фоновый сон
+	// прожил бы до t+20 с, далеко за пределами 3-секундного окна опроса
+	// ниже.
 	h := newHarness(t, handler, func(c *Config) { c.JobTimeout = 1500 * time.Millisecond })
 	job := h.createJob(t)
 
@@ -51,15 +52,15 @@ exec sleep 30
 
 	pid := readPid(t, pidFile)
 
-	// The leader (foreground sleep) is gone, the job is closed; the
-	// background sleep must follow within its own death window. Without a
-	// group kill it would stay alive until roughly t+20s, well past the
-	// ~3s below.
+	// Лидер (сон на переднем плане) мёртв, задача закрыта; фоновый сон
+	// обязан последовать за ним в свой срок гибели. Без группового
+	// убийства он оставался бы жив примерно до t+20 с, далеко за пределами
+	// ~3 с ниже.
 	deadline := time.Now().Add(3 * time.Second)
 	for {
 		err := syscall.Kill(pid, 0)
 		if errors.Is(err, syscall.ESRCH) {
-			return // gone: the group kill reached the descendant
+			return // нет в живых: групповое убийство добралось до потомка
 		}
 		if err != nil && !errors.Is(err, syscall.EPERM) {
 			t.Fatalf("signal %d: unexpected error %v", pid, err)
@@ -71,8 +72,8 @@ exec sleep 30
 	}
 }
 
-// readPid waits briefly for the handler to record the background pid and
-// parses it.
+// readPid немного ждёт, пока обработчик запишет фоновый pid, и разбирает
+// его.
 func readPid(t *testing.T, path string) int {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)

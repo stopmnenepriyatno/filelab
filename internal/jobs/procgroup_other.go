@@ -7,10 +7,10 @@ import (
 	"os/exec"
 )
 
-// Fallback for platforms without setpgid/kill(-pid): the supervisor falls
-// back to the direct child, which is what exec.CommandContext already
-// does. The deployment targets of this project (macOS, Linux) use the
-// unix variant above.
+// Запасной вариант для платформ без setpgid/kill(-pid): надзиратель
+// ограничивается прямым потомком, что exec.CommandContext и так уже
+// делает. Целевые платформы этого проекта (macOS, Linux) используют
+// unix-вариант выше.
 func setChildProcGroup(cmd *exec.Cmd) {}
 
 func killChildProcGroup(pid int) {

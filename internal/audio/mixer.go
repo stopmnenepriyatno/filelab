@@ -27,26 +27,26 @@ type MixReport struct {
 func Mix(sampleRate uint32, tracks []Track) (*WAV, *MixReport, error) {
 	if sampleRate == 0 || sampleRate > MaxSampleRate {
 		return nil, nil, fmt.Errorf(
-			"sample rate %d Hz is outside the supported range 1..%d Hz",
+			"частота дискретизации %d Гц вне поддерживаемого диапазона 1..%d Гц",
 			sampleRate, MaxSampleRate)
 	}
 	if len(tracks) < 2 || len(tracks) > 5 {
-		return nil, nil, errors.New("expected from 2 to 5 tracks")
+		return nil, nil, errors.New("ожидалось от 2 до 5 дорожек")
 	}
 
 	maxLength := 0
 
 	for _, track := range tracks {
 		if track.Offset < 0 {
-			return nil, nil, fmt.Errorf("negative offset for track %q", track.Name)
+			return nil, nil, fmt.Errorf("отрицательное смещение у дорожки %q", track.Name)
 		}
-		// Written as a subtraction: offset+frames would overflow even int64 for
-		// an offset close to math.MaxInt. Both bounds are far below the largest
-		// int, so maxLength stays allocatable.
+		// Записано вычитанием: offset+frames дало бы переполнение даже int64 для
+		// смещения близкого к math.MaxInt. Обе границы далеко от максимума int,
+		// поэтому maxLength остаётся выделяемым.
 		if track.Offset >= MaxMixFrames ||
 			len(track.Samples) > MaxMixFrames-track.Offset {
 			return nil, nil, fmt.Errorf(
-				"track %q with offset %d and %d frames exceeds the limit of %d frames",
+				"дорожка %q со смещением %d и %d отсчётами превышает предел %d отсчётов",
 				track.Name, track.Offset, len(track.Samples), MaxMixFrames)
 		}
 		if end := track.Offset + len(track.Samples); end > maxLength {
@@ -70,7 +70,7 @@ func Mix(sampleRate uint32, tracks []Track) (*WAV, *MixReport, error) {
 
 		for i, sample := range track.Samples {
 			position := track.Offset + i
-			sums[position] += int64(sample) // 5 * 32768 fits in int64 by far
+			sums[position] += int64(sample) // 5 * 32768 с огромным запасом влезает в int64
 		}
 	}
 

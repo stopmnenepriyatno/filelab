@@ -59,7 +59,7 @@ func le32(v uint32) string {
 func wavChunk(id string, body string) string {
 	chunk := id + le32(uint32(len(body))) + body
 	if len(body)%2 != 0 {
-		chunk += "\x00" // chunks are word aligned, the pad byte is not counted
+		chunk += "\x00" // чанки выровнены по словам, байт-выравнивание не учитывается
 	}
 	return chunk
 }
@@ -173,8 +173,8 @@ func TestReadWAVRejectsDamagedFiles(t *testing.T) {
 	}
 }
 
-// The RIFF chunk is the file: a chunk that reaches past its end, and bytes
-// appended after it, are damaged input rather than something to skip over.
+// Чанк RIFF и есть файл: чанк, залезающий за его конец, и дописанные после
+// него байты — повреждённый вход, а не то, что можно пропустить.
 func TestReadWAVRejectsDataOutsideTheRIFFChunk(t *testing.T) {
 	_, err := ReadWAV(bytes.NewReader(lyingDataChunk()))
 	if err == nil {
@@ -184,15 +184,16 @@ func TestReadWAVRejectsDataOutsideTheRIFFChunk(t *testing.T) {
 		t.Errorf("error = %v, want one about the RIFF chunk", err)
 	}
 
-	// 454 bytes after the RIFF chunk, e.g. sector padding or an appended tag.
+	// 454 байта после чанка RIFF, например выравнивание секторами или
+	// дописанный тег.
 	withTrailer := append(validWAV(), make([]byte, 454)...)
 	if _, err := ReadWAV(bytes.NewReader(withTrailer)); err == nil {
 		t.Fatal("expected an error for bytes after the RIFF chunk")
 	}
 }
 
-// Bytes between the last chunk and the end of the RIFF chunk cannot be parsed
-// as a chunk header, so they must not be skipped over as if they were padding.
+// Байты между последним чанком и концом чанка RIFF нельзя разобрать как
+// заголовок чанка, поэтому их нельзя и пропускать, будто это выравнивание.
 func TestReadWAVRejectsBytesAfterTheLastChunk(t *testing.T) {
 	if _, err := ReadWAV(bytes.NewReader(wavWithTail(0))); err != nil {
 		t.Fatalf("file without a tail: %v", err)
@@ -204,7 +205,7 @@ func TestReadWAVRejectsBytesAfterTheLastChunk(t *testing.T) {
 			t.Errorf("%d bytes after the last chunk: accepted, want an error", n)
 			continue
 		}
-		if !strings.Contains(err.Error(), "follow the last chunk") {
+		if !strings.Contains(err.Error(), "идут после последнего чанка") {
 			t.Errorf("%d bytes after the last chunk: error = %v", n, err)
 		}
 	}
@@ -213,7 +214,7 @@ func TestReadWAVRejectsBytesAfterTheLastChunk(t *testing.T) {
 func TestReadWAVPadByteAfterOddSizedChunk(t *testing.T) {
 	head := "WAVE" + wavChunk("fmt ", fmtBody(8000, 1, 16, 1)) +
 		wavChunk("data", pcmBody())
-	tail := "TAIL" + le32(1) + "x" // odd sized chunk at the very end
+	tail := "TAIL" + le32(1) + "x" // чанк нечётного размера в самом конце
 
 	padded := []byte("RIFF" + le32(uint32(len(head+tail+"\x00"))) + head + tail + "\x00")
 	if _, err := ReadWAV(bytes.NewReader(padded)); err != nil {
@@ -225,13 +226,13 @@ func TestReadWAVPadByteAfterOddSizedChunk(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected an error when the pad byte is missing")
 	}
-	if !strings.Contains(err.Error(), "pad byte") {
+	if !strings.Contains(err.Error(), "байта-выравнивания") {
 		t.Errorf("error = %v, want one about the missing pad byte", err)
 	}
 }
 
-// A whole file of NUL bytes is a valid header followed by silence, so it must
-// still be refused once it crosses the size limit.
+// Файл из одних нулевых байтов — это валидный заголовок, за которым идёт
+// тишина, поэтому отказ обязан следовать за превышением лимита размера.
 type zeroReader struct{}
 
 func (zeroReader) Read(p []byte) (int, error) {
@@ -247,15 +248,16 @@ func silenceWAV(dataBytes int) []byte {
 	return []byte("RIFF" + le32(uint32(len(body)+dataBytes)) + body)
 }
 
-// The data chunk claims 1000 bytes while the RIFF chunk ends after 2.
+// Чанк data заявляет 1000 байт, тогда как чанк RIFF заканчивается на 2.
 func lyingDataChunk() []byte {
 	body := "WAVE" + wavChunk("fmt ", fmtBody(8000, 1, 16, 1)) +
 		"data" + le32(1000) + "\x64\x00"
 	return []byte("RIFF" + le32(uint32(len(body))) + body)
 }
 
-// wavWithTail builds a WAV whose RIFF size does cover n bytes that no chunk
-// claims, i.e. the leftover sits inside the declared RIFF chunk.
+// wavWithTail строит WAV, у которого размер RIFF действительно покрывает n
+// байт, которые не принадлежат ни одному чанку, то есть остаток лежит
+// внутри заявленного чанка RIFF.
 func wavWithTail(n int) []byte {
 	body := "WAVE" + wavChunk("fmt ", fmtBody(8000, 1, 16, 1)) +
 		wavChunk("data", pcmBody()) + "1234567"[:n]
@@ -278,7 +280,7 @@ func TestReadWAVRejectsOversizedFile(t *testing.T) {
 }
 
 func TestReadWAVRejectsTooManySamples(t *testing.T) {
-	dataBytes := 2*MaxMixFrames + 4000 // stays under MaxWAVBytes
+	dataBytes := 2*MaxMixFrames + 4000 // остаётся под MaxWAVBytes
 	stream := io.MultiReader(
 		bytes.NewReader(silenceWAV(dataBytes)),
 		io.LimitReader(zeroReader{}, int64(dataBytes)),
@@ -288,7 +290,7 @@ func TestReadWAVRejectsTooManySamples(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected an error for a track longer than the frame limit")
 	}
-	if !strings.Contains(err.Error(), "samples") {
+	if !strings.Contains(err.Error(), "отсчётов") {
 		t.Errorf("error = %v, want one about the sample limit", err)
 	}
 }

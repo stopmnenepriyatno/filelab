@@ -1,5 +1,5 @@
-// Minimal fake-DOM runner for app.js: enough DOM to execute the render
-// paths and assert what the browser would paint. Run: node check.mjs
+// Минимальный фейковый DOM для app.js: достаточно DOM, чтобы выполнить
+// пути отрисовки и проверить, что нарисует браузер. Запуск: node check.mjs
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
@@ -59,13 +59,13 @@ globalThis.fetch = async () => ({ ok: true, json: async () => ({ jobs: [] }) });
 const code = readFileSync(
   fileURLToPath(new URL("../app.js", import.meta.url)), "utf8");
 
-// The trailing expression runs inside the same eval scope, exposing the
-// render functions the page itself keeps private.
+// Конечное выражение выполняется в той же области eval, открывая функции
+// отрисовки, которые страница держит приватно.
 const api = eval(code + "\n;({renderJobs, renderDetail})");
 
 function fail(msg) { console.error("FAIL:", msg); process.exit(1); }
 
-// ---- renderJobs: three jobs of different states -------------------------
+// ---- renderJobs: три задачи в разных состояниях ------------------------
 api.renderJobs([
   { id: "a".repeat(32), kind: "audio_mix", state: "queued",
     createdAt: "2026-01-01T10:00:00.000000Z" },
@@ -85,31 +85,32 @@ if (cells.length !== 5) fail(`row cells = ${cells.length}, want 5`);
 if (cells[0].allText() !== "a".repeat(32)) fail("id cell text wrong");
 if (cells[1].children[0].className !== "badge queued") fail(`badge class = ${cells[1].children[0].className}, want "badge queued"`);
 if (!cells[1].allText().includes("очереди")) fail("badge label wrong");
-// THE regression: time cells hold strings, they must paint, not throw.
+// ГЛАВНАЯ регрессия: ячейки времени содержат строки, их нужно рисовать,
+// а не падать.
 const time = cells[2].allText();
 if (time === "" || time === "—") fail("created cell empty: " + JSON.stringify(time));
 
-// missing finishedAt must render as em dash, not crash
+// отсутствующий finishedAt должен рисоваться как тире, а не падать
 if (tbody.children[0].children[3].allText() !== "—") fail("empty finished cell wrong");
-// succeeded row shows its finished time
+// успешная строка показывает время завершения
 if (tbody.children[1].children[3].allText() === "—") fail("finished cell not filled");
-// open button label follows the result presence
+// подпись кнопки открытия зависит от наличия результата
 const btn = tbody.children[1].children[4].children[0];
 if (btn.allText() !== "открыть") fail("open label wrong");
 if (btn.tag !== "button") fail("actions cell is not a button");
 
-// table must be visible now
+// таблица теперь должна быть видима
 if (byId.get("jobs-table").hidden || byId.get("empty-note").hidden !== false) {
-  // emptyNote.hidden = jobs.length > 0 -> false when jobs exist
+  // emptyNote.hidden = jobs.length > 0 -> false, когда задачи есть
 }
 if (byId.get("jobs-table").hidden === true) fail("table still hidden with rows");
 
-// empty list: table hidden, note shown
+// пустой список: таблица скрыта, показана заметка
 api.renderJobs([]);
 if (tbody.children.length !== 0) fail("empty render left rows");
-if (byId.get("empty-note").hidden !== true && true) { /* hidden flag semantics below */ }
+if (byId.get("empty-note").hidden !== true && true) { /* семантика флага hidden ниже */ }
 
-// ---- renderDetail: succeeded with links, failed with message ------------
+// ---- renderDetail: успешная со ссылками, упавшая с сообщением ---------
 api.renderDetail({
   id: "d".repeat(32), kind: "audio_mix", state: "succeeded",
   createdAt: "2026-01-01T10:00:00.000000Z",
@@ -126,11 +127,11 @@ if (!fields.allText().includes("готово")) fail("state label missing");
 api.renderDetail({
   id: "e".repeat(32), kind: "audio_mix", state: "failed",
   createdAt: "2026-01-01T10:00:00.000000Z",
-  errorCode: "worker_failed", errorMessage: "bad offsets JSON: decode failed",
+  errorCode: "worker_failed", errorMessage: "смещения JSON: не удалось разобрать",
 });
 const errBox = byId.get("detail-error");
 if (errBox.hidden !== false) fail("error box not shown for failed job");
-if (!errBox.allText().includes("decode failed")) fail("error message missing");
+if (!errBox.allText().includes("не удалось разобрать")) fail("error message missing");
 if (byId.get("detail-links").children.length !== 0) fail("failed job shows links");
 
 console.log("OK: app.js paints rows, detail, errors correctly");

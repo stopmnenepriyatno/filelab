@@ -1,6 +1,7 @@
-// FileLab web UI: plain JavaScript, no framework, no build step.
-// The page talks to the JSON API only; a "long" operation never happens
-// in the browser either — the server queues the job and the page polls.
+// Веб-интерфейс FileLab: чистый JavaScript, без фреймворка и сборки.
+// Страница общается только с JSON API; долгая операция не выполняется и
+// в браузере — сервер ставит задачу в очередь, а страница опрашивает
+// статус.
 "use strict";
 
 const POLL_INTERVAL_MS = 2000;
@@ -31,10 +32,10 @@ const els = {
   detailClose: $("detail-close"),
 };
 
-let selectedJobId = null; // the row the detail panel is showing
+let selectedJobId = null; // строка, которую показывает панель подробностей
 let timer = null;
 
-// ---- upload -------------------------------------------------------------
+// ---- загрузка -----------------------------------------------------------
 
 els.form.addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -52,7 +53,7 @@ els.form.addEventListener("submit", async (event) => {
 
   const body = new FormData();
   for (const file of wavs) {
-    body.append("wavs", file); // append order = track order
+    body.append("wavs", file); // порядок добавления = порядок дорожек
   }
   body.append("offsets", offsets[0]);
 
@@ -68,7 +69,7 @@ els.form.addEventListener("submit", async (event) => {
     els.form.reset();
     showFormMessage(
       `Задача ${payload.id} принята и добавлена в очередь.`, "ok");
-    await refreshJobs(); // show it immediately, no wait for the next tick
+    await refreshJobs(); // показать сразу, не дожидаясь следующего шага опроса
   } catch (error) {
     showFormMessage("Сеть недоступна: " + error, "error");
   } finally {
@@ -76,21 +77,21 @@ els.form.addEventListener("submit", async (event) => {
   }
 });
 
-// ---- job list -----------------------------------------------------------
+// ---- список задач -------------------------------------------------------
 
 async function refreshJobs() {
   try {
     const response = await fetch("/api/jobs");
     if (!response.ok) {
-      return; // a broken list should not wipe the table; keep the old rows
+      return; // сломанный список не должен стирать таблицу: оставляем старые строки
     }
     const payload = await response.json();
     renderJobs(payload.jobs || []);
     if (selectedJobId) {
-      await refreshDetail(); // the open panel follows the poll cycle
+      await refreshDetail(); // открытая панель следует за циклом опроса
     }
   } catch (error) {
-    /* keep the last known table on a network hiccup */
+    /* при сетевом сбое оставляем последнее известное состояние таблицы */
   }
 }
 
@@ -124,9 +125,10 @@ function renderJobs(jobs) {
   }
 }
 
-// cell builds one table cell; the content may be a node (badge, code)
-// or a plain string (formatted time) — appendChild only accepts nodes,
-// so strings become textContent instead of a thrown TypeError.
+// cell собирает одну ячейку таблицы; содержимым может быть узел (бейдж,
+// code) или обычная строка (отформатированное время) — appendChild
+// принимает только узлы, поэтому строки становятся textContent вместо
+// брошенного TypeError.
 function cell(content, className) {
   const td = document.createElement("td");
   if (className) {
@@ -146,8 +148,9 @@ function monoSpan(text) {
   return code;
 }
 
-// timeText renders the storage UTC string as local time; the raw string
-// stays in the detail panel so nothing is hidden on locale trouble.
+// timeText показывает UTC-строку хранилища как локальное время; сырая
+// строка остаётся в панели подробностей, чтобы ничего не пропадало при
+// проблемах с локалью.
 function timeText(value) {
   if (!value) {
     return "—";
@@ -159,7 +162,7 @@ function timeText(value) {
   return date.toLocaleString();
 }
 
-// ---- detail panel -------------------------------------------------------
+// ---- панель подробностей -------------------------------------------------
 
 function selectJob(id) {
   selectedJobId = id;
@@ -188,7 +191,7 @@ async function refreshDetail() {
     return;
   }
   if (selectedJobId !== id) {
-    return; // the panel was closed or switched while the request flew
+    return; // панель закрыли или переключили, пока шёл запрос
   }
   renderDetail(job);
 }
@@ -252,7 +255,7 @@ function roleLabel(role) {
   return role;
 }
 
-// ---- helpers ------------------------------------------------------------
+// ---- вспомогательные функции ----------------------------------------------
 
 async function readJSON(response) {
   try {
@@ -271,16 +274,16 @@ function showFormMessage(text, kind) {
   }
 }
 
-// ---- polling loop ---------------------------------------------------------
+// ---- цикл опроса ----------------------------------------------------------
 
 function startPolling() {
   if (timer) {
     clearInterval(timer);
   }
   timer = setInterval(() => {
-    // Pause polling while the tab is hidden: an unattended page should
-    // not hammer the API, and the poll catches up on the first tick after
-    // the tab becomes visible again.
+    // Пока вкладка скрыта, опрос приостановлен: брошенная страница не
+    // должна долбить API, а первый шаг после возврата вкладки догонит
+    // актуальное состояние.
     if (!document.hidden) {
       refreshJobs();
     }

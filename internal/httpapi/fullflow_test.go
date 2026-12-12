@@ -1,8 +1,8 @@
-// Package-level end-to-end test over the real binaries: upload through
-// the HTTP API, process with a worker subprocess sharing the same SQLite
-// file, download the results back through the HTTP API, and verify the
-// coursework's control facts (samples 100,-50,150) come out of the whole
-// pipeline — not just out of one package.
+// Сквозной тест пакетного уровня на настоящих бинарниках: загрузка через
+// HTTP API, обработка процессом worker'а, разделяющим тот же файл SQLite,
+// и скачивание результатов обратно через HTTP API — с проверкой, что
+// контрольные факты курсовой (отсчёты 100,-50,150) получаются на выходе
+// всего конвейера, а не только одного пакета.
 package httpapi
 
 import (
@@ -20,9 +20,9 @@ import (
 	"filelab/internal/storage"
 )
 
-// buildWorkerBinary compiles cmd/worker once per test process; the test
-// runs "go test", which is itself running Go, so the nested build reuses
-// the warm build cache and costs little.
+// buildWorkerBinary собирает cmd/worker один раз на тест-процесс; тесты
+// идут через «go test», который сам является Go, поэтому вложенная сборка
+// использует тёплый кэш сборки и стоит дёшево.
 func buildWorkerBinary(t *testing.T) string {
 	t.Helper()
 	bin := filepath.Join(t.TempDir(), "worker-test-bin")
@@ -33,10 +33,10 @@ func buildWorkerBinary(t *testing.T) string {
 	return bin
 }
 
-// runWorkerToIdle starts the worker for one queue drain. exit-when-idle
-// plus a short poll interval means the process exits by itself once the
-// queue is empty and all leases have been settled — the test never has to
-// guess when processing is done.
+// runWorkerToIdle запускает worker ради одного опустошения очереди.
+// exit-when-idle плюс короткий интервал опроса означают, что процесс
+// завершится сам, когда очередь пуста и все аренды улажены, — тесту не
+// нужно угадывать, когда обработка закончена.
 func runWorkerToIdle(t *testing.T, bin, dbPath, dataDir string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
@@ -48,8 +48,8 @@ func runWorkerToIdle(t *testing.T, bin, dbPath, dataDir string) {
 		"-exit-when-idle",
 		"-poll-interval", "100ms",
 		"-lease", "10s",
-		// Runner validation: JobTimeout <= 3*Lease, so a short lease
-		// needs a short timeout to match.
+		// Валидация runner'а: JobTimeout <= 3*Lease, поэтому короткой
+		// аренде нужен короткий тайм-аут в пару.
 		"-job-timeout", "25s",
 	)
 	out, err := cmd.CombinedOutput()
@@ -58,8 +58,8 @@ func runWorkerToIdle(t *testing.T, bin, dbPath, dataDir string) {
 	}
 }
 
-// controlFacts mirrors the semantic facts of tests/cases/11/expected.json
-// (the same document mix_test.go consumes on the storage side).
+// controlFacts повторяет смысловые факты tests/cases/11/expected.json
+// (тот же документ, что mix_test.go использует на стороне хранилища).
 type controlFacts struct {
 	Samples       []int16 `json:"samples"`
 	Frames        int     `json:"frames"`
@@ -113,7 +113,7 @@ func TestFullFlowUploadProcessDownload(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Upload the coursework fixtures through the HTTP API.
+	// Загружаем фикстуры курсовой через HTTP API.
 	rec := env.upload(t,
 		wavUpload("a.wav", aWAV),
 		wavUpload("b.wav", bWAV),
@@ -125,10 +125,10 @@ func TestFullFlowUploadProcessDownload(t *testing.T) {
 	var created createdView
 	decodeView(t, rec, &created)
 
-	// The worker subprocess works on the same database and directories.
+	// Процесс worker'а работает с той же базой данных и каталогами.
 	runWorkerToIdle(t, bin, env.dbPath, dataDir)
 
-	// The API must now report success and serve both results.
+	// API обязан теперь показать успех и отдать оба результата.
 	rec = env.get(t, "/api/jobs/"+created.ID)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("detail = %d: %s", rec.Code, rec.Body)
@@ -140,7 +140,7 @@ func TestFullFlowUploadProcessDownload(t *testing.T) {
 			detail.State, detail.Result)
 	}
 
-	// mix.wav must decode to the coursework's control samples.
+	// mix.wav обязан декодироваться в контрольные отсчёты курсовой.
 	rec = env.get(t, "/api/jobs/"+created.ID+"/results/mix.wav")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("mix download = %d: %s", rec.Code, rec.Body)
@@ -160,7 +160,7 @@ func TestFullFlowUploadProcessDownload(t *testing.T) {
 		}
 	}
 
-	// report.json must agree with the same facts.
+	// report.json обязан совпадать с теми же фактами.
 	rec = env.get(t, "/api/jobs/"+created.ID+"/results/report.json")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("report download = %d: %s", rec.Code, rec.Body)
@@ -175,7 +175,7 @@ func TestFullFlowUploadProcessDownload(t *testing.T) {
 		t.Fatalf("report %+v disagrees with facts %+v", report, facts)
 	}
 
-	// The list endpoint shows the finished job with its links.
+	// Список показывает завершённую задачу со ссылками.
 	rec = env.get(t, "/api/jobs")
 	var list struct {
 		Jobs []jobView `json:"jobs"`
@@ -193,9 +193,9 @@ func TestFullFlowWorkerFailureSurfacesViaAPI(t *testing.T) {
 	env := newTestEnv(t)
 	dataDir := filepath.Join(t.TempDir(), "data")
 
-	// A canonical header promising 1 MiB of PCM while the file holds 16
-	// bytes: cheap enough for the upload sniff (which validates fmt only),
-	// and audio.ReadWAV in the worker rejects the size mismatch.
+	// Канонический заголовок, обещающий 1 МиБ PCM, хотя в файле 16 байт:
+	// дёшево для проверки заголовка при загрузке (она валидирует только
+	// fmt), а audio.ReadWAV worker'а отвергнет несовпадение размера.
 	broken := buildWAV(44100, 1, 16, 1, 8, 1<<20)
 
 	rec := env.upload(t,
@@ -228,14 +228,15 @@ func TestFullFlowWorkerFailureSurfacesViaAPI(t *testing.T) {
 		t.Fatalf("failed job advertises a result: %+v", detail.Result)
 	}
 
-	// Results of a failed job answer 409 with a human explanation.
+	// Результаты неудачной задачи отвечают 409 с человеческим
+	// объяснением.
 	rec = env.get(t, "/api/jobs/"+created.ID+"/results/mix.wav")
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("failed-job download = %d, want 409", rec.Code)
 	}
 
-	// The job's data directory got cleaned by the failure path. The
-	// worker names per-job directories by job id (runner.go).
+	// Каталог данных задачи почищен путём отказа. Worker называет каталоги
+	// задач по id задачи (runner.go).
 	if _, err := os.Stat(filepath.Join(dataDir, created.ID)); !os.IsNotExist(err) {
 		t.Fatalf("failed job left %v behind (err=%v)",
 			filepath.Join(dataDir, created.ID), err)

@@ -1,8 +1,8 @@
-// Command api is the browser-facing half of FileLab: it accepts uploads,
-// turns them into queued jobs and serves status plus results. It shares
-// the SQLite file with the worker but never claims or processes anything,
-// which is exactly why restarting this process cannot interrupt a running
-// mix — no mix ever runs inside it.
+// Программа api — это половина FileLab, обращённая к браузеру: принимает загрузки, превращает их
+// в задачи очереди и отдаёт статус с результатами. Она делит файл SQLite
+// с worker, но никогда ничего не захватывает и не обрабатывает — именно
+// поэтому перезапуск этого процесса не может прервать сведение: внутри
+// него сведение не выполняется вовсе.
 package main
 
 import (
@@ -21,8 +21,8 @@ import (
 	"filelab/internal/storage"
 )
 
-// version is stamped in releases with -ldflags "-X main.version=...";
-// plain development builds report "dev".
+// version записывается в релизах через -ldflags "-X main.version=...";
+// обычные dev-сборки показывают "dev".
 var version = "dev"
 
 func main() {
@@ -43,10 +43,10 @@ func main() {
 		os.Exit(1)
 	}
 
-	// Best effort, and lease-based: only jobs whose worker stopped renewing
-	// (expired lease) are marked interrupted, so a live worker's running
-	// jobs survive this restart untouched — the database row is owned by
-	// the worker, not by this process.
+	// Попытка, насколько получится, и на основе аренд: прерванными помечаются
+	// только задачи, у которых worker перестал продлевать аренду (аренда
+	// истекла). Работающие задачи живого worker переживают этот перезапуск
+	// нетронутыми — строку в БД владеет worker, а не этот процесс.
 	recoverCtx, recoverCancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer recoverCancel()
 	if ids, err := store.ExpireInterrupted(recoverCtx); err != nil {
@@ -79,15 +79,15 @@ func main() {
 	srv := &http.Server{
 		Addr:    *addr,
 		Handler: api.Handler(),
-		// A 50 MiB upload on a slow line is a long-running single request:
-		// the read timeout bounds the whole body, generously.
+		// 50 МиБ загрузки на медленном канале — это один долгий запрос:
+		// тайм-аут чтения с запасом ограничивает всё тело целиком.
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       10 * time.Minute,
 		WriteTimeout:      5 * time.Minute,
 		IdleTimeout:       2 * time.Minute,
 	}
 
-	// Shutdown closes the store only after the last in-flight request.
+	// Shutdown закрывает хранилище только после последнего активного запроса.
 	srv.RegisterOnShutdown(func() {
 		if err := store.Close(); err != nil {
 			logger.Printf("close store: %v", err)
@@ -109,7 +109,7 @@ func main() {
 	select {
 	case err := <-serveErr:
 		logger.Printf("listen failed: %v", err)
-		os.Exit(1) // store was never handed to the shutdown hook
+		os.Exit(1) // хранилище не успели передать хуку завершения
 	case <-ctx.Done():
 	}
 
