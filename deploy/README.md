@@ -1,9 +1,6 @@
 # Развёртывание FileLab на Linux (Caddy + systemd)
 
-Здесь лежат **примеры** файлов развёртывания. Сами по себе они ни на что
-не влияют: это обычный репозиторий. Установка — ручной прогон команд ниже
-по своему усмотрению; ни один скрипт ничего автоматически не
-перезаписывает (установочных скриптов в репозитории нет намеренно).
+Здесь лежат **примеры** файлов развёртывания.
 
 ## Целевая архитектура
 
@@ -54,10 +51,7 @@ filelab-worker                      юнит filelab-worker.service
 
 ## Установка на чистую систему
 
-Команды показаны для Debian/Ubuntu (проверено на этом стеке; на RHEL —
-те же пути, `yum/dnf install golang gcc` и каталоги идентичны).
-Выполняет их администратор вручную; **последовательность шагов важна**
-только в части «бинарники до первого старта юнитов».
+Команды показаны для Debian/Ubuntu. Выполняет их администратор вручную; 
 
 ### 1. Пакеты
 
@@ -66,10 +60,7 @@ apt-get update
 apt-get install -y golang-go gcc caddy
 ```
 
-`gcc` обязателен: драйвер SQLite (`mattn/go-sqlite3`) — cgo. Go нужен
-1.19+. Если репозиторный Go стар, ставится официальный tarball в
-`/usr/local/go` — это единственный компонент вне apt, он не конфликтует
-с существующими службами.
+`gcc` обязателен: драйвер SQLite (`mattn/go-sqlite3`) — cgo. Go>=1.19. 
 
 ### 2. Сборка
 
@@ -80,8 +71,8 @@ go build -o /usr/local/bin/filelab-worker ./cmd/worker
 ```
 
 Собирать на самом сервере (или на идентичном linux/amd64): cgo-кросс-
-сборка с macOS требует отдельного тулчейна. Бинарники кладутся в
-`/usr/local/bin` — оттуда worker по умолчанию берёт себя же как
+сборка с macOS/Windows требует отдельного тулчейна. Бинарники кладутся 
+в `/usr/local/bin` — оттуда worker по умолчанию берёт себя же как
 исполняемый файл дочерних процессов сведения.
 
 ### 3. Пользователь и каталоги
@@ -115,7 +106,7 @@ ls -ld /var/lib/filelab            # ожидание: drwxr-x--- filelab filela
 
 ```bash
 cp deploy/filelab.env.example /etc/filelab/filelab.env
-chmod 644 /etc/filelab/filelab.env        # секретов нет, мирно на чтение
+chmod 644 /etc/filelab/filelab.env        # на чтение
 cp deploy/systemd/filelab-api.service    /etc/systemd/system/
 cp deploy/systemd/filelab-worker.service /etc/systemd/system/
 ```
@@ -124,7 +115,9 @@ cp deploy/systemd/filelab-worker.service /etc/systemd/system/
 переменная должна оставаться **одним словом без пробелов** (systemd
 подставляет `${VAR}` в ExecStart как один токен).
 
-### 5. Caddy (осторожно: не перезаписать существующий!)
+### 5. Caddy
+
+Ниже приведён способ конфигурации под Caddy. На Nginx он аналогичен.
 
 Если на машине уже есть `/etc/caddy/Caddyfile` с другими сайтами —
 сначала посмотреть его и добавить FileLab как отдельный сайт, а не
@@ -137,7 +130,7 @@ cp deploy/systemd/filelab-worker.service /etc/systemd/system/
 #    из блока ":80" примера (request_body, encode, reverse_proxy) —
 #    без самих фигурных скобок;
 mkdir -p /etc/caddy/snippets
-$EDITOR /etc/caddy/snippets/filelab.caddy
+vim /etc/caddy/snippets/filelab.caddy
 
 # 2) в конец существующего /etc/caddy/Caddyfile дописывается свой
 #    site-блок (существующие блоки не перезаписываются!):
@@ -145,7 +138,7 @@ $EDITOR /etc/caddy/snippets/filelab.caddy
 #   filelab.example.com {
 #       import /etc/caddy/snippets/filelab.caddy
 #   }
-$EDITOR /etc/caddy/Caddyfile
+vim /etc/caddy/Caddyfile
 
 # 3) проверка синтаксиса — ничего не меняет, только читает:
 caddy validate --config /etc/caddy/Caddyfile
@@ -155,17 +148,12 @@ caddy validate --config /etc/caddy/Caddyfile
 systemctl reload caddy
 ```
 
-Если `validate` недоволен — правки откатываются к прежней копии
-Caddyfile, а работающий Caddy продолжает отдавать старые сайты (reload
-только после успешной проверки).
-
 Если FileLab — единственный сайт на машине, блок `:80` из примера можно
 перенести в `/etc/caddy/Caddyfile` как есть (или заменить домен — тогда
 Caddy сам выпустит сертификат Let's Encrypt и включит HTTPS); `validate`
 и `reload` — заключительными шагами и в этом варианте.
 
-После доменного имени в DNS нужен порт 443, открытый в firewall — это
-единственное сетевое изменение, и только если он ещё не открыт.
+После доменного имени в DNS нужен порт 443, открытый в firewall.
 
 ### 6. Первый запуск и автостарт
 
@@ -189,23 +177,6 @@ curl -s https://filelab.example.com/api/health     # сквозной путь �
 journalctl -u filelab-api  -n 20                   # access-лог: GET/POST
 journalctl -u filelab-worker -n 20                 # взял/свёл/записал
 ```
-
-Дальше — открыть страницу браузером, загрузить 2 WAV + offsets.json
-(например фикстуры темы 11), дождаться `succeeded` и скачать `mix.wav` и
-`report.json`. Проверка переполнения и прочие сценарии методички делаются
-через тот же веб-интерфейс.
-
-## Остановка и перезагрузка
-
-* `systemctl stop filelab-api` — дорабатывает входящие HTTP-запросы
-  (grace ~10 с), работающие задания сведения не трогает: их строки в БД
-  принадлежат worker.
-* `systemctl stop filelab-worker` — по SIGTERM даёт дочерним процессам
-  завершиться (~15 с grace) и сам помечает прерванные задания как
-  `failed/interrupted` с записью в журнал.
-* `reboot` — оба юнита поднимаются сами; worker при старте доводит
-  зависшие `running` (пережившие `kill -9`) до `interrupted` по истёкшей
-  аренде. Ничего не ломается: база и файлы — обычные файлы на диске.
 
 ## Обновление версии
 

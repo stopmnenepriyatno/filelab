@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log"
 	"mime/multipart"
@@ -68,8 +69,18 @@ func (e *testEnv) get(t *testing.T, path string) *httptest.ResponseRecorder {
 	return e.do(t, httptest.NewRequest(http.MethodGet, path, nil))
 }
 
-// upload отправляет multipart-тело из троек (поле, имя файла, байты).
+// upload отправляет multipart-тело в формате методички: переданными
+// частями формы плюс поле 'params' со значением {} (стандартная фикстура
+// темы 11 не имеет параметров). Тестам, которые проверяют сам params,
+// нужен uploadRaw.
 func (e *testEnv) upload(t *testing.T, files ...uploadFile) *httptest.ResponseRecorder {
+	t.Helper()
+	return e.uploadRaw(t, append([]uploadFile{paramsField("{}")}, files...)...)
+}
+
+// uploadRaw отправляет части формы ровно так, как их попросили, ничего
+// не добавляя.
+func (e *testEnv) uploadRaw(t *testing.T, files ...uploadFile) *httptest.ResponseRecorder {
 	t.Helper()
 	body, contentType := multipartBody(t, files)
 	req := httptest.NewRequest(http.MethodPost, "/api/jobs", body)
@@ -79,7 +90,7 @@ func (e *testEnv) upload(t *testing.T, files ...uploadFile) *httptest.ResponseRe
 
 type uploadFile struct {
 	field    string
-	filename string
+	filename string // пустое имя — строковое поле формы, а не файл
 	content  []byte
 }
 
@@ -88,12 +99,18 @@ func multipartBody(t *testing.T, files []uploadFile) (*bytes.Buffer, string) {
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
 	for _, f := range files {
-		part, err := writer.CreateFormFile(f.field, f.filename)
+		var part io.Writer
+		var err error
+		if f.filename == "" {
+			part, err = writer.CreateFormField(f.field)
+		} else {
+			part, err = writer.CreateFormFile(f.field, f.filename)
+		}
 		if err != nil {
-			t.Fatalf("create form file %s: %v", f.field, err)
+			t.Fatalf("create form part %s: %v", f.field, err)
 		}
 		if _, err := part.Write(f.content); err != nil {
-			t.Fatalf("write form file %s: %v", f.field, err)
+			t.Fatalf("write form part %s: %v", f.field, err)
 		}
 	}
 	if err := writer.Close(); err != nil {
@@ -142,13 +159,39 @@ func okWAV(rate uint32, samples int) []byte {
 	return buildWAV(rate, 1, 16, 1, samples, 0)
 }
 
+// offsetsOf — JSON смещений одним из файлов поля 'files' (порядку он
+// идёт последним).
 func offsetsOf(values ...int) uploadFile {
 	payload, _ := json.Marshal(values)
-	return uploadFile{field: "offsets", filename: "offsets.json", content: payload}
+	return uploadFile{field: FormFieldFiles, filename: "offsets.json", content: payload}
 }
 
 func wavUpload(name string, content []byte) uploadFile {
-	return uploadFile{field: "wavs", filename: name, content: content}
+	return uploadFile{field: FormFieldFiles, filename: name, content: content}
+}
+
+// paramsField — строковое поле 'params' (не файл): методичка передаёт его
+// именно так.
+func paramsField(payload string) uploadFile {
+	return uploadFile{field: FormFieldParams, content: []byte(payload)}
+}
+
+// rawOffsets — JSON смещений дословно, без кодирования массива.
+func rawOffsets(payload string) uploadFile {
+	return uploadFile{field: FormFieldFiles, filename: "o.json", content: []byte(payload)}
+}
+
+// manyWAVFiles строит загрузку из n WAV-дорожек и offsets.json на n
+// смещений: она проверяет общий потолок «не больше 10 файлов», который
+// стоит выше правил самой темы 11.
+func manyWAVFiles(n, samples int) []uploadFile {
+	files := make([]uploadFile, 0, n+1)
+	offsets := make([]int, n)
+	for i := 0; i < n; i++ {
+		files = append(files, wavUpload(fmt.Sprintf("track-%d.wav", i+1), okWAV(8000, samples)))
+	}
+	files = append(files, offsetsOf(offsets...))
+	return files
 }
 
 // ---- вспомогательные проверки ---------------------------------------------
@@ -228,13 +271,15 @@ func TestUploadCreatesQueuedJob(t *testing.T) {
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("status = %d, want 202: %s", rec.Code, rec.Body)
 	}
-	var created createdView
+	var created jobView
 	decodeView(t, rec, &created)
 	if created.ID == "" || created.State != string(storage.StateQueued) {
 		t.Fatalf("created view = %+v", created)
 	}
-	if created.StatusURL != "/api/jobs/"+created.ID {
-		t.Fatalf("statusUrl = %q", created.StatusURL)
+	// Ответ 202 — то же описание задачи, что и GET: без результата, без
+	// ошибки и со списком входов, который уже можно показать.
+	if created.Error != nil || len(created.Results) != 0 || len(created.Inputs) != 3 {
+		t.Fatalf("created view = %+v", created)
 	}
 
 	// Строка в базе обязана существовать с тремя входами в порядке
@@ -270,7 +315,7 @@ func TestUploadCreatesQueuedJob(t *testing.T) {
 	}
 	var detail jobView
 	decodeView(t, rec, &detail)
-	if len(detail.Inputs) != 3 || detail.Result != nil {
+	if len(detail.Inputs) != 3 || len(detail.Results) != 0 || detail.Error != nil {
 		t.Fatalf("detail view = %+v", detail)
 	}
 }
@@ -303,7 +348,7 @@ func TestUploadRejections(t *testing.T) {
 			name:   "offsets file missing",
 			files:  []uploadFile{wavUpload("a.wav", okWAV(8000, 4)), wavUpload("b.wav", okWAV(8000, 4))},
 			want:   http.StatusBadRequest,
-			reason: "offsets",
+			reason: "смещениями",
 		},
 		{
 			name:   "offsets count mismatches the files",
@@ -313,7 +358,7 @@ func TestUploadRejections(t *testing.T) {
 		},
 		{
 			name:   "offsets object instead of an array",
-			files:  append([]uploadFile{wavUpload("a.wav", okWAV(8000, 4)), wavUpload("b.wav", okWAV(8000, 4))}, uploadFile{field: "offsets", filename: "o.json", content: []byte(`{"0":0}`)}),
+			files:  []uploadFile{wavUpload("a.wav", okWAV(8000, 4)), wavUpload("b.wav", okWAV(8000, 4)), rawOffsets(`{"0":0}`)},
 			want:   http.StatusBadRequest,
 			reason: "массивом целых",
 		},
@@ -326,7 +371,7 @@ func TestUploadRejections(t *testing.T) {
 		{
 			name: "fractional offset",
 			files: []uploadFile{wavUpload("a.wav", okWAV(8000, 4)), wavUpload("b.wav", okWAV(8000, 4)),
-				uploadFile{field: "offsets", filename: "o.json", content: []byte("[0, 1.5]")},
+				rawOffsets("[0, 1.5]"),
 			},
 			want:   http.StatusBadRequest,
 			reason: "массивом целых",
@@ -334,7 +379,7 @@ func TestUploadRejections(t *testing.T) {
 		{
 			name: "trailing garbage after the offsets array",
 			files: []uploadFile{wavUpload("a.wav", okWAV(8000, 4)), wavUpload("b.wav", okWAV(8000, 4)),
-				uploadFile{field: "offsets", filename: "o.json", content: []byte("[0, 1]\n[2]")},
+				rawOffsets("[0, 1]\n[2]"),
 			},
 			want:   http.StatusBadRequest,
 			reason: "после JSON-массива",
@@ -349,7 +394,7 @@ func TestUploadRejections(t *testing.T) {
 			name:   "not a WAV at all",
 			files:  []uploadFile{wavUpload("a.wav", []byte(strings.Repeat("MP3data", 40))), wavUpload("b.wav", okWAV(8000, 4)), offsetsOf(0, 0)},
 			want:   http.StatusBadRequest,
-			reason: "RIFF",
+			reason: "ни на WAV",
 		},
 		{
 			name:   "stereo WAV",
@@ -371,15 +416,14 @@ func TestUploadRejections(t *testing.T) {
 		},
 		{
 			name:   "WAV above the per-file limit",
-			files:  []uploadFile{wavUpload("big.wav", okWAV(8000, int(MaxWAVFileBytes)/2+4096)), wavUpload("b.wav", okWAV(8000, 4)), offsetsOf(0, 0)},
+			files:  []uploadFile{wavUpload("big.wav", okWAV(8000, int(MaxFileBytes)/2+4096)), wavUpload("b.wav", okWAV(8000, 4)), offsetsOf(0, 0)},
 			want:   http.StatusRequestEntityTooLarge,
 			reason: "10 MiB",
 		},
 		{
 			name: "offsets JSON above its limit",
 			files: []uploadFile{wavUpload("a.wav", okWAV(8000, 4)), wavUpload("b.wav", okWAV(8000, 4)),
-				uploadFile{field: "offsets", filename: "o.json",
-					content: []byte("[" + strings.Repeat("0,", int(MaxOffsetsBytes/2)) + "0]")},
+				rawOffsets("[" + strings.Repeat("0,", int(MaxOffsetsBytes/2)) + "0]"),
 			},
 			want:   http.StatusRequestEntityTooLarge,
 			reason: "1 MiB",
@@ -390,12 +434,77 @@ func TestUploadRejections(t *testing.T) {
 			want:   http.StatusBadRequest,
 			reason: "comment",
 		},
+		{
+			// Общий потолок метода (10 файлов) стоит ниже правил темы, и
+			// загрузка из 11 WAV упирается сначала в «не более 5 WAV».
+			// Обе проверки дают 400; здесь важна именно она.
+			name:   "far too many files",
+			files:  manyWAVFiles(11, 4),
+			want:   http.StatusBadRequest,
+			reason: "не более 5",
+		},
+		{
+			name: "WAV after offsets.json breaks the agreed order",
+			files: []uploadFile{
+				wavUpload("a.wav", okWAV(8000, 4)),
+				offsetsOf(0, 0),
+				wavUpload("c.wav", okWAV(8000, 4)),
+			},
+			want:   http.StatusBadRequest,
+			reason: "offsets.json",
+		},
+		{
+			name: "a second offsets JSON",
+			files: []uploadFile{
+				wavUpload("a.wav", okWAV(8000, 4)),
+				rawOffsets("[0, 0]"),
+				rawOffsets("[0, 0]"),
+				wavUpload("b.wav", okWAV(8000, 4)),
+			},
+			want:   http.StatusBadRequest,
+			reason: "ровно один JSON-файл со смещениями",
+		},
+		{
+			name: "file part without a filename",
+			files: []uploadFile{
+				wavUpload("a.wav", okWAV(8000, 4)),
+				wavUpload("b.wav", okWAV(8000, 4)),
+				{field: FormFieldFiles, content: []byte("[0, 0]")},
+			},
+			want:   http.StatusBadRequest,
+			reason: "'files'",
+		},
+		{
+			name: "params is not JSON",
+			files: []uploadFile{
+				paramsField("sampleRate=8000"),
+				wavUpload("a.wav", okWAV(8000, 4)),
+				wavUpload("b.wav", okWAV(8000, 4)),
+				offsetsOf(0, 0),
+			},
+			want:   http.StatusBadRequest,
+			reason: "'params'",
+		},
+		{
+			name: "two params fields",
+			files: []uploadFile{
+				paramsField("{}"),
+				paramsField("{}"),
+				wavUpload("a.wav", okWAV(8000, 4)),
+				wavUpload("b.wav", okWAV(8000, 4)),
+				offsetsOf(0, 0),
+			},
+			want:   http.StatusBadRequest,
+			reason: "ровно одно поле 'params'",
+		},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			env := newTestEnv(t)
-			rec := env.upload(t, tc.files...)
+			// Тело присылает сам случай: часть случаев проверяет как раз
+			// поле params, поэтому upload со своим params={} здесь не годится.
+			rec := env.uploadRaw(t, tc.files...)
 			if rec.Code != tc.want {
 				t.Fatalf("status = %d, want %d: %s", rec.Code, tc.want, rec.Body)
 			}
@@ -636,17 +745,41 @@ func TestResultsRequireSucceededJob(t *testing.T) {
 		t.Fatalf("vanished file = %d, want 404: %s", rec.Code, rec.Body)
 	}
 
-	// Подробный вид успешной задачи предлагает ровно две ссылки.
+	// Подробный вид успешной задачи предлагает ровно два файла результата
+	// с именами, размерами и относительными адресами. mix.wav к этому
+	// моменту удалён с диска (проверка «файл исчез»), поэтому его размер
+	// берётся из того, что обещает база данных, а report.json — с диска.
 	rec = env.get(t, "/api/jobs/"+job2.ID)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("detail = %d", rec.Code)
 	}
 	var detail jobView
 	decodeView(t, rec, &detail)
-	if detail.Result == nil ||
-		detail.Result.MixURL != "/api/jobs/"+job2.ID+"/results/mix.wav" ||
-		detail.Result.ReportURL != "/api/jobs/"+job2.ID+"/results/report.json" {
-		t.Fatalf("detail result links = %+v", detail.Result)
+	if len(detail.Results) != 2 {
+		t.Fatalf("detail results = %+v", detail.Results)
+	}
+	reportInfo, err := os.Stat(reportPath)
+	if err != nil {
+		t.Fatalf("stat report: %v", err)
+	}
+	for i, want := range []struct {
+		name string
+		size int64
+	}{
+		{name: "mix.wav", size: 9},
+		{name: "report.json", size: reportInfo.Size()},
+	} {
+		got := detail.Results[i]
+		if got.Name != want.name || got.URL != "/api/jobs/"+job2.ID+"/results/"+want.name {
+			t.Fatalf("result %d = %+v, want %s at /api/jobs/%s/results/%s",
+				i, got, want.name, job2.ID, want.name)
+		}
+		if got.Size != want.size {
+			t.Fatalf("result %d size = %d, want %d (%s)", i, got.Size, want.size, got.Name)
+		}
+	}
+	if detail.Error != nil {
+		t.Fatalf("succeeded job carries an error: %+v", detail.Error)
 	}
 }
 

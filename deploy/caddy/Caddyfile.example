@@ -41,6 +41,6 @@
 	reverse_proxy 127.0.0.1:8080 {
 		# Совпадает с FILELAB_API_ADDR из /etc/filelab/filelab.env.
 		# 502 от Caddy означает «api не запущен» — диагностируется
-#		# systemctl status filelab-api / journalctl -u filelab-api.
+		# systemctl status filelab-api / journalctl -u filelab-api.
 	}
 }

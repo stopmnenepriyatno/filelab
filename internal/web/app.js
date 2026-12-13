@@ -52,10 +52,15 @@ els.form.addEventListener("submit", async (event) => {
   }
 
   const body = new FormData();
+  // Формат методички: одно повторяющееся поле files (порядку: WAV-дорожки,
+  // затем offsets.json) и строковое поле params с параметрами темы.
+  // Сервер различает роли файлов по их содержимому, поэтому порядок —
+  // единственное, что связывает дорожку №N со смещением №N.
   for (const file of wavs) {
-    body.append("wavs", file); // порядок добавления = порядок дорожек
+    body.append("files", file); // порядок добавления = порядок дорожек
   }
-  body.append("offsets", offsets[0]);
+  body.append("files", offsets[0]);
+  body.append("params", "{}"); // тема 11 не имеет настраиваемых параметров
 
   els.submit.disabled = true;
   showFormMessage("Загружаем файлы…", null);
@@ -116,7 +121,7 @@ function renderJobs(jobs) {
     const open = document.createElement("button");
     open.type = "button";
     open.className = "linklike";
-    open.textContent = job.result ? "открыть и скачать" : "открыть";
+    open.textContent = job.results && job.results.length ? "открыть и скачать" : "открыть";
     open.addEventListener("click", () => selectJob(job.id));
     actions.appendChild(open);
     row.appendChild(actions);
@@ -215,19 +220,38 @@ function renderDetail(job) {
 
   els.detailError.hidden = true;
   els.detailError.textContent = "";
-  if (job.state === "failed") {
+  if (job.error) {
     els.detailError.hidden = false;
     els.detailError.classList.add("error");
     els.detailError.textContent =
-      "Код ошибки: " + (job.errorCode || "неизвестно") +
-      (job.errorMessage ? " — " + job.errorMessage : "");
+      "Код ошибки: " + (job.error.code || "неизвестно") +
+      (job.error.message ? " — " + job.error.message : "");
   }
 
+  // results — массив файлов успешной задачи; до успеха он пуст, и
+  // ссылок на несуществующие файлы страница не показывает.
   els.detailLinks.textContent = "";
-  if (job.result) {
-    addLink("Скачать mix.wav", job.result.mixUrl);
-    addLink("Скачать report.json", job.result.reportUrl);
+  for (const result of job.results || []) {
+    addLink("Скачать " + result.name + " (" + sizeText(result.size) + ")",
+      result.url);
   }
+}
+
+// sizeText показывает размер файла результата так, чтобы его читал
+// человек, а не логарифмическая линейка.
+function sizeText(bytes) {
+  if (typeof bytes !== "number" || !Number.isFinite(bytes)) {
+    return "?";
+  }
+  const units = ["Б", "КиБ", "МиБ", "ГиБ"];
+  let value = bytes;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  const digits = unit === 0 ? 0 : 1;
+  return value.toFixed(digits).replace(".", ",") + " " + units[unit];
 }
 
 function addField(label, value) {

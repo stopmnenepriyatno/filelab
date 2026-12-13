@@ -17,17 +17,17 @@
     <h2>Новая задача</h2>
     <form id="upload-form">
       <label for="wavs">WAV-файлы (2–5, PCM16 mono, все с одной частотой)
-        <input type="file" id="wavs" name="wavs"
-               accept=".wav,audio/wav" multiple required>
+        <input type="file" id="wavs" accept=".wav,audio/wav" multiple required>
       </label>
       <p class="hint">
         Порядок WAV-файлов задаёт порядок дорожек: файл №N соответствует
-        смещению №N в JSON. Ограничения: 10 МиБ на файл, 50 МиБ на задачу.
+        смещению №N в JSON. Файлы уходят одним полем формы «files»
+        (сначала дорожки, затем offsets.json), параметры темы — полем
+        «params». Ограничения: 10 МиБ на файл, 50 МиБ на задачу.
       </p>
       <label for="offsets">offsets.json — массив целых неотрицательных
         смещений в отсчётах
-        <input type="file" id="offsets" name="offsets"
-               accept=".json,application/json" required>
+        <input type="file" id="offsets" accept=".json,application/json" required>
       </label>
       <div class="actions">
         <button type="submit" id="submit-btn">Отправить задачу</button>

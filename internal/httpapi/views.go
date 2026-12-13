@@ -12,20 +12,30 @@ import (
 	"filelab/internal/storage"
 )
 
-// jobView — формат одной задачи на проводе. Входы и ссылки результатов
-// добавляет только подробный вид (с links строит здесь, браузер пути
-// не угадывает). Времена — строки storage UTC как есть.
+// jobView — формат одной задачи на проводе, общая схема методички:
+// id, state, createdAt, startedAt, finishedAt, error (null или объект с
+// code и message) и results (массив name/size/url, пустой до успеха).
+// kind и inputs — дополнительные поля этого сервиса: их использует
+// страница, и они не мешают общей схеме. Времена — строки storage UTC как
+// есть, отсутствующее время отдаётся null'ом, чтобы у клиента не было
+// особого случая для «поля нет».
 type jobView struct {
-	ID           string      `json:"id"`
-	Kind         string      `json:"kind"`
-	State        string      `json:"state"`
-	CreatedAt    string      `json:"createdAt"`
-	StartedAt    string      `json:"startedAt,omitempty"`
-	FinishedAt   string      `json:"finishedAt,omitempty"`
-	ErrorCode    string      `json:"errorCode,omitempty"`
-	ErrorMessage string      `json:"errorMessage,omitempty"`
-	Inputs       []inputView `json:"inputs,omitempty"`
-	Result       *resultView `json:"result,omitempty"`
+	ID         string       `json:"id"`
+	Kind       string       `json:"kind"`
+	State      string       `json:"state"`
+	CreatedAt  string       `json:"createdAt"`
+	StartedAt  *string      `json:"startedAt"`
+	FinishedAt *string      `json:"finishedAt"`
+	Error      *failureView `json:"error"`
+	Results    []resultView `json:"results"`
+	Inputs     []inputView  `json:"inputs"`
+}
+
+// failureView — причина отказа задачи: код для машины и текст, который
+// можно показать человеку.
+type failureView struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
 }
 
 // inputView называет вход по роли и сгенерированному имени; исходное
@@ -36,32 +46,29 @@ type inputView struct {
 	Name string `json:"name"`
 }
 
+// resultView — один файл результата: имя, размер в байтах и относительный
+// адрес скачивания.
 type resultView struct {
-	MixURL    string `json:"mixUrl"`
-	ReportURL string `json:"reportUrl"`
-	SizeBytes int64  `json:"sizeBytes"`
+	Name string `json:"name"`
+	Size int64  `json:"size"`
+	URL  string `json:"url"`
 }
 
-// createdView — ответ 202 на POST /api/jobs.
-type createdView struct {
-	ID        string `json:"id"`
-	State     string `json:"state"`
-	CreatedAt string `json:"createdAt"`
-	StatusURL string `json:"statusUrl"`
-}
-
-// newJobView превращает сохранённую задачу; withDetails добавляет входы и
-// ссылки результатов успешной задачи.
+// newJobView превращает сохранённую задачу; withDetails добавляет входы
+// (ссылки результатов строятся всегда — они лежат в самой строке задачи).
 func (s *Server) newJobView(job *storage.Job, withDetails bool) *jobView {
 	view := &jobView{
-		ID:           job.ID,
-		Kind:         job.Kind,
-		State:        string(job.State),
-		CreatedAt:    job.CreatedAt,
-		StartedAt:    job.StartedAt,
-		FinishedAt:   job.FinishedAt,
-		ErrorCode:    job.ErrorCode,
-		ErrorMessage: job.ErrorMessage,
+		ID:         job.ID,
+		Kind:       job.Kind,
+		State:      string(job.State),
+		CreatedAt:  job.CreatedAt,
+		StartedAt:  optString(job.StartedAt),
+		FinishedAt: optString(job.FinishedAt),
+		Results:    s.resultsFor(job),
+		Inputs:     []inputView{},
+	}
+	if job.ErrorCode != "" || job.ErrorMessage != "" {
+		view.Error = &failureView{Code: job.ErrorCode, Message: job.ErrorMessage}
 	}
 	if withDetails {
 		for _, in := range job.Inputs {
@@ -71,14 +78,46 @@ func (s *Server) newJobView(job *storage.Job, withDetails bool) *jobView {
 			})
 		}
 	}
-	if job.State == storage.StateSucceeded && job.Result != nil {
-		view.Result = &resultView{
-			MixURL:    resultURL(job.ID, jobs.ResultWAVName),
-			ReportURL: resultURL(job.ID, jobs.ResultReportName),
-			SizeBytes: job.Result.SizeBytes,
-		}
-	}
 	return view
+}
+
+// resultsFor перечисляет файлы успешной задачи; до успеха массив пуст —
+// «результатов ещё нет» не должен превращаться в null или в ссылки на
+// несуществующие файлы.
+func (s *Server) resultsFor(job *storage.Job) []resultView {
+	if job.State != storage.StateSucceeded || job.Result == nil {
+		return []resultView{}
+	}
+	return []resultView{
+		{
+			Name: jobs.ResultWAVName,
+			Size: fileSize(job.Result.WAVPath, job.Result.SizeBytes),
+			URL:  resultURL(job.ID, jobs.ResultWAVName),
+		},
+		{
+			Name: jobs.ResultReportName,
+			Size: fileSize(job.Result.ReportPath, 0),
+			URL:  resultURL(job.ID, jobs.ResultReportName),
+		},
+	}
+}
+
+// fileSize берёт фактический размер файла, чтобы поле size совпадало с
+// Content-Length будущей загрузки; если файла уже нет (администратор
+// почистил каталог), возвращает то, что обещает база данных.
+func fileSize(filePath string, fallback int64) int64 {
+	if info, err := os.Stat(filePath); err == nil && !info.IsDir() {
+		return info.Size()
+	}
+	return fallback
+}
+
+// optString превращает пустое время storage в null.
+func optString(value string) *string {
+	if value == "" {
+		return nil
+	}
+	return &value
 }
 
 func resultURL(id, name string) string {

@@ -113,16 +113,17 @@ func TestFullFlowUploadProcessDownload(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Загружаем фикстуры курсовой через HTTP API.
+	// Загружаем фикстуры курсовой через HTTP API строго в формате
+	// методички: поле 'files' (a.wav, b.wav, offsets.json) и params='{}'.
 	rec := env.upload(t,
 		wavUpload("a.wav", aWAV),
 		wavUpload("b.wav", bWAV),
-		uploadFile{field: "offsets", filename: "offsets.json", content: offsets},
+		uploadFile{field: FormFieldFiles, filename: "offsets.json", content: offsets},
 	)
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("upload = %d, want 202: %s", rec.Code, rec.Body)
 	}
-	var created createdView
+	var created jobView
 	decodeView(t, rec, &created)
 
 	// Процесс worker'а работает с той же базой данных и каталогами.
@@ -135,9 +136,12 @@ func TestFullFlowUploadProcessDownload(t *testing.T) {
 	}
 	var detail jobView
 	decodeView(t, rec, &detail)
-	if detail.State != string(storage.StateSucceeded) || detail.Result == nil {
-		t.Fatalf("job state = %s result=%+v (worker log may explain)",
-			detail.State, detail.Result)
+	if detail.State != string(storage.StateSucceeded) || len(detail.Results) != 2 {
+		t.Fatalf("job state = %s results=%+v (worker log may explain)",
+			detail.State, detail.Results)
+	}
+	if detail.Error != nil || detail.StartedAt == nil || detail.FinishedAt == nil {
+		t.Fatalf("succeeded job schema = %+v", detail)
 	}
 
 	// mix.wav обязан декодироваться в контрольные отсчёты курсовой.
@@ -183,7 +187,7 @@ func TestFullFlowUploadProcessDownload(t *testing.T) {
 	decodeView(t, rec, &list)
 	if len(list.Jobs) != 1 || list.Jobs[0].ID != created.ID ||
 		list.Jobs[0].State != string(storage.StateSucceeded) ||
-		list.Jobs[0].Result == nil {
+		len(list.Jobs[0].Results) != 2 {
 		t.Fatalf("list after processing = %+v", list.Jobs)
 	}
 }
@@ -206,7 +210,7 @@ func TestFullFlowWorkerFailureSurfacesViaAPI(t *testing.T) {
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("upload = %d, want 202: %s", rec.Code, rec.Body)
 	}
-	var created createdView
+	var created jobView
 	decodeView(t, rec, &created)
 
 	runWorkerToIdle(t, bin, env.dbPath, dataDir)
@@ -220,12 +224,12 @@ func TestFullFlowWorkerFailureSurfacesViaAPI(t *testing.T) {
 	if detail.State != string(storage.StateFailed) {
 		t.Fatalf("state = %s, want failed", detail.State)
 	}
-	if detail.ErrorCode != storage.CodeWorkerFailed || detail.ErrorMessage == "" {
-		t.Fatalf("failure not surfaced: code=%q message=%q",
-			detail.ErrorCode, detail.ErrorMessage)
+	if detail.Error == nil ||
+		detail.Error.Code != storage.CodeWorkerFailed || detail.Error.Message == "" {
+		t.Fatalf("failure not surfaced: %+v", detail.Error)
 	}
-	if detail.Result != nil {
-		t.Fatalf("failed job advertises a result: %+v", detail.Result)
+	if len(detail.Results) != 0 {
+		t.Fatalf("failed job advertises results: %+v", detail.Results)
 	}
 
 	// Результаты неудачной задачи отвечают 409 с человеческим
