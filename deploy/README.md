@@ -219,6 +219,10 @@ systemctl restart filelab-api filelab-worker
 старт api+worker безопасен). Отдача файлов результатов (`/api/jobs/.../results/...`)
 идёт из старого каталога `/var/lib/filelab/data` — он не меняется.
 
+Или использовать скрипт `autoupdate.sh` из-под прав администратора через:
+```bash
+bash /opt/filelab/deploty/autoupdate.sh
+```
 
 ## Резервные копии
 
