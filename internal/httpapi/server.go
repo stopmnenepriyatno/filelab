@@ -61,7 +61,7 @@ type Server struct {
 	store      *storage.Store
 	uploadRoot string
 	version    string
-	topic      int
+	topic      string
 	log        *log.Logger
 }
 
@@ -100,7 +100,7 @@ func New(cfg Config) (*Server, error) {
 		store:      cfg.Store,
 		uploadRoot: root,
 		version:    cfg.Version,
-		topic:      11,
+		topic:      "11",
 		log:        cfg.Log,
 	}, nil
 }

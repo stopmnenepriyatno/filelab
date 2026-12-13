@@ -35,7 +35,7 @@ StateDirectory=filelab
 # и results), посторонние в каталог не допускаются.
 StateDirectoryMode=0750
 
-ExecStart=${FILELAB_BIN_DIR}/filelab-worker \
+ExecStart=/usr/local/bin/filelab-worker \
     -db ${FILELAB_DB} \
     -data-dir ${FILELAB_DATA_DIR} \
     -max-parallel ${FILELAB_MAX_PARALLEL}

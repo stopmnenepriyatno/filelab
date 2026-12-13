@@ -40,7 +40,7 @@ WorkingDirectory=/var/lib/filelab
 StateDirectory=filelab
 StateDirectoryMode=0750
 
-ExecStart=${FILELAB_BIN_DIR}/filelab-api \
+ExecStart=/usr/local/bin/filelab-api \
     -db ${FILELAB_DB} \
     -upload-dir ${FILELAB_UPLOAD_DIR} \
     -addr ${FILELAB_API_ADDR}

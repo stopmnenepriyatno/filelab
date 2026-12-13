@@ -246,7 +246,7 @@ func TestHealthReportsTopicAndVersion(t *testing.T) {
 	}
 	var view healthView
 	decodeView(t, rec, &view)
-	if view.Status != "ok" || view.Topic != 11 || view.Version != "test" {
+	if view.Status != "ok" || view.Topic != "11" || view.Version != "test" {
 		t.Fatalf("health view = %+v", view)
 	}
 

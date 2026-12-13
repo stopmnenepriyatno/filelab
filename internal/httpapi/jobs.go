@@ -12,7 +12,7 @@ import (
 type healthView struct {
 	Status  string `json:"status"`
 	Version string `json:"version"`
-	Topic   int    `json:"topic"`
+	Topic   string `json:"topic"`
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
